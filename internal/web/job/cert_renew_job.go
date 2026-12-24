@@ -23,6 +23,11 @@ func NewCertRenewJob() *CertRenewJob {
 func (j *CertRenewJob) Run() {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
+	// Around the renewal: before, so the outgoing certificate is on record, and
+	// after, so the links do not wait for the next tick.
+	pins := NewCertPinJob()
+	pins.Run()
+	defer pins.Run()
 	for _, err := range certissue.RenewDue(ctx, time.Now()) {
 		logger.Warningf("certificate renewal: %v", err)
 	}

@@ -26,6 +26,7 @@ func TestJobCadencesAreValidCronSpecs(t *testing.T) {
 		"cadenceRemoteRouting": cadenceRemoteRouting,
 		"cadenceCheckHash":     cadenceCheckHash,
 		"cadenceCPUAlarm":      cadenceCPUAlarm,
+		"cadenceCertPins":      cadenceCertPins,
 	}
 	for name, spec := range cadences {
 		if _, err := cron.ParseStandard(spec); err != nil {

@@ -2712,11 +2712,23 @@ func (s *ServerService) GetCertHash(certFile string, certContent string) ([]stri
 		return nil, common.NewError("no certificate provided")
 	}
 
+	certs, err := parseCertChain(certBytes)
+	if err != nil {
+		return nil, err
+	}
+	hashes := make([]string, 0, len(certs))
+	for _, cert := range certs {
+		hashes = append(hashes, certHash(cert))
+	}
+	return hashes, nil
+}
+
+// parseCertChain reads the certificates in PEM or DER, in order, at least one.
+func parseCertChain(raw []byte) ([]*x509.Certificate, error) {
 	var certs []*x509.Certificate
-	if bytes.Contains(certBytes, []byte("BEGIN")) {
-		rest := certBytes
+	if bytes.Contains(raw, []byte("BEGIN")) {
 		for {
-			block, remain := pem.Decode(rest)
+			block, remain := pem.Decode(raw)
 			if block == nil {
 				break
 			}
@@ -2725,26 +2737,19 @@ func (s *ServerService) GetCertHash(certFile string, certContent string) ([]stri
 				return nil, common.NewError("unable to decode certificate: ", err)
 			}
 			certs = append(certs, cert)
-			rest = remain
+			raw = remain
 		}
 	} else {
-		parsed, err := x509.ParseCertificates(certBytes)
+		parsed, err := x509.ParseCertificates(raw)
 		if err != nil {
 			return nil, common.NewError("unable to parse certificates: ", err)
 		}
 		certs = parsed
 	}
-
 	if len(certs) == 0 {
 		return nil, common.NewError("no certificates found")
 	}
-
-	hashes := make([]string, 0, len(certs))
-	for _, cert := range certs {
-		sum := sha256.Sum256(cert.Raw)
-		hashes = append(hashes, hex.EncodeToString(sum[:]))
-	}
-	return hashes, nil
+	return certs, nil
 }
 
 // resolveKnownCertFile checks the caller-supplied certificate path against the

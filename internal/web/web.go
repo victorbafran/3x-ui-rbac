@@ -335,6 +335,9 @@ const (
 	// certificate before a customer meets an expired one, and the check is
 	// a directory read when nothing is due.
 	cadenceCertRenew = "@every 12h"
+	// A certificate renewed outside the panel leaves every pinned link refused until
+	// this runs; with nothing renewed it costs three queries and reading the files.
+	cadenceCertPins = "@every 5m"
 	// Three failed checks a minute apart trigger an automatic IP swap.
 	cadenceArvan = "@every 1m"
 	// The firewall's counters move with the traffic; reading every 30s keeps
@@ -423,6 +426,7 @@ func (s *Server) startTask(restartXray bool, loc *time.Location) {
 	certRenewJob := mainOnlyJob{job.NewCertRenewJob()}
 	_, _ = s.cron.AddJob(cadenceCertRenew, certRenewJob)
 	go certRenewJob.Run()
+	_, _ = s.cron.AddJob(cadenceCertPins, mainOnlyJob{job.NewCertPinJob()})
 
 	tuicJob := job.NewTuicJob()
 	_, _ = s.cron.AddJob(cadenceTuic, tuicJob)

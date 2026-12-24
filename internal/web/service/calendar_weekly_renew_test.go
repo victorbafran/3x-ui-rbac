@@ -10,10 +10,11 @@ func TestNextWeeklyRenewal_RepeatedMidnight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A past year: Cuba changes its clocks by decree, and 2026 changed under this test.
 	for _, tt := range []struct{ expiry, want string }{
-		{"2026-10-25T00:00:00-04:00", "2026-11-01T00:00:00-04:00"},
-		{"2026-11-01T00:00:00-04:00", "2026-11-08T00:00:00-05:00"},
-		{"2026-11-01T00:00:00-05:00", "2026-11-08T00:00:00-05:00"},
+		{"2024-10-27T00:00:00-04:00", "2024-11-03T00:00:00-04:00"},
+		{"2024-11-03T00:00:00-04:00", "2024-11-10T00:00:00-05:00"},
+		{"2024-11-03T00:00:00-05:00", "2024-11-10T00:00:00-05:00"},
 	} {
 		from, err := time.Parse(time.RFC3339, tt.expiry)
 		if err != nil {

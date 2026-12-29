@@ -1,7 +1,9 @@
 package controller
 
 import (
+	"context"
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 
@@ -38,6 +40,12 @@ func (a *ClientController) denyForeign(c *gin.Context, inboundIds []int, emails 
 	return denyForeignTargets(c, &a.clientService, inboundIds, emails)
 }
 
+// ownerContext carries the caller's owner scope to the services that select clients by
+// filter, group or inbound rather than by a list the handler can check.
+func ownerContext(c *gin.Context) context.Context {
+	return service.WithClientOwner(c.Request.Context(), ownerScopeOf(c))
+}
+
 func denyForeignTargets(c *gin.Context, clients *service.ClientService, inboundIds []int, emails []string) bool {
 	ownerId := ownerScopeOf(c)
 	if ownerId == 0 {
@@ -60,12 +68,14 @@ func denyForeignTargets(c *gin.Context, clients *service.ClientService, inboundI
 	return false
 }
 
-// refuseForeignEmailParam guards every /:email route. authz admits any client on
+// refuseForeignEmailParam guards every /:email and ?email= route. authz admits any client on
 // an inbound the caller shares, so the client's own owner is checked here.
 func (a *ClientController) refuseForeignEmailParam(c *gin.Context) {
-	if email := c.Param("email"); email != "" && a.denyForeign(c, nil, []string{email}) {
-		c.Abort()
-		return
+	for _, email := range []string{c.Param("email"), c.Query("email")} {
+		if email != "" && a.denyForeign(c, nil, []string{email}) {
+			c.Abort()
+			return
+		}
 	}
 	c.Next()
 }
@@ -127,6 +137,14 @@ func (a *ClientController) ownedTagFilter(c *gin.Context) map[string]bool {
 		return map[string]bool{}
 	}
 	return set
+}
+
+// ownedRecords keeps the clients of the caller's own; owned is nil for an unscoped caller.
+func ownedRecords(records []*model.ClientRecord, owned map[string]bool) []*model.ClientRecord {
+	if owned == nil {
+		return records
+	}
+	return slices.DeleteFunc(records, func(rec *model.ClientRecord) bool { return !owned[rec.Email] })
 }
 
 func keepEmails(list []string, owned map[string]bool) []string {
@@ -205,6 +223,20 @@ func (a *ClientController) denyUnlimited(c *gin.Context, clients ...model.Client
 		}
 	}
 	return false
+}
+
+// denyUnlimitedUpdate asks denyUnlimited about the client an edit leaves stored: the edit
+// may carry only the fields it changes.
+func (a *ClientController) denyUnlimitedUpdate(c *gin.Context, email string, updated model.Client, keys []string) bool {
+	if actor := authz.Actor(c); actor == nil || actor.Role == model.RoleSuperAdmin {
+		return false
+	}
+	client, err := a.clientService.ClientAfterUpdate(email, updated, keys)
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return true
+	}
+	return a.denyUnlimited(c, client)
 }
 
 func clientsOf(payloads []service.ClientCreatePayload) []model.Client {

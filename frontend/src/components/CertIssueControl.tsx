@@ -4,6 +4,7 @@ import { SafetyCertificateOutlined } from '@ant-design/icons';
 import { Alert, Button, Form, Modal, Select, message } from 'antd';
 
 import { HttpUtil } from '@/utils';
+import { selectTagRender } from '@/components/form/SelectTag';
 
 const JSON_HEADERS = { headers: { 'Content-Type': 'application/json' } };
 
@@ -117,6 +118,7 @@ export function CertIssueControl({
             <Select
               id={`${uid}-names`}
               mode="tags"
+              tagRender={selectTagRender}
               value={names}
               onChange={(v: string[]) => setNames(v.map((s) => s.trim()).filter(Boolean))}
               tokenSeparators={[',', ' ']}

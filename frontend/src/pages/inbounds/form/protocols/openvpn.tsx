@@ -4,6 +4,7 @@ import { Alert, AutoComplete, Input, InputNumber, Select, Switch } from 'antd';
 import { useFormContext, useWatch } from 'react-hook-form';
 
 import { FormField } from '@/components/form/rhf';
+import { selectTagRender } from '@/components/form/SelectTag';
 import { useRelayOptions } from '@/api/queries/useRelaysQuery';
 import type { RelayOption } from '@/schemas/relay';
 import SidecarIPv6Fields from './SidecarIPv6Fields';
@@ -112,7 +113,12 @@ export default function OpenVPNFields() {
         label={t('pages.inbounds.form.openvpnDns')}
         tooltip={t('pages.inbounds.form.openvpnDnsHint')}
       >
-        <Select mode="tags" tokenSeparators={[',', ' ']} placeholder="1.1.1.1" />
+        <Select
+          mode="tags"
+          tagRender={selectTagRender}
+          tokenSeparators={[',', ' ']}
+          placeholder="1.1.1.1"
+        />
       </FormField>
       <FormField
         name={['settings', 'maxClients']}

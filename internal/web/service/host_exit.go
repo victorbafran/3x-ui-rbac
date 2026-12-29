@@ -16,7 +16,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 	"github.com/mhsanaei/3x-ui/v3/internal/ocserv"
-	"github.com/mhsanaei/3x-ui/v3/internal/openvpn"
+	"github.com/mhsanaei/3x-ui/v3/internal/ovpnserver"
 	"github.com/mhsanaei/3x-ui/v3/internal/relay"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/entity"
@@ -387,7 +387,7 @@ var (
 	guardRedirectPorts  = relay.GuardPsiphonRedirects
 	recordRedirectPorts = relay.SetPsiphonRedirects
 	reassertSidecars    = func() {
-		go func() { ocserv.GetManager().ReassertRoutes(); openvpn.GetManager().ReassertRoutes() }()
+		go func() { ocserv.GetManager().ReassertRoutes(); ovpnserver.GetManager().ReassertRoutes() }()
 	}
 )
 

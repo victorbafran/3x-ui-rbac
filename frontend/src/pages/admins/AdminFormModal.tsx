@@ -19,6 +19,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import type { z } from 'zod';
 
 import { FormField } from '@/components/form/rhf';
+import { selectTagRender } from '@/components/form/SelectTag';
 import type { InboundOption } from '@/schemas/client';
 import {
   AdminFormSchema,
@@ -215,6 +216,7 @@ export default function AdminFormModal({
                 <Select
                   id={`${uid}-inbounds`}
                   mode="multiple"
+                  tagRender={selectTagRender}
                   value={field.value}
                   onChange={field.onChange}
                   placeholder={t('pages.admins.noInbounds')}

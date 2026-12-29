@@ -19,6 +19,10 @@ type recordingLinkProvider struct{ asked []string }
 
 func (p *recordingLinkProvider) SubLinksForSubId(string, string) ([]string, error) { return nil, nil }
 
+func (p *recordingLinkProvider) HandImportSubLinksForSubId(string, string) ([]string, error) {
+	return nil, nil
+}
+
 func (p *recordingLinkProvider) LinksForClient(_ string, inbound *model.Inbound, email string) []string {
 	p.asked = append(p.asked, fmt.Sprintf("%d/%s", inbound.Id, email))
 	return []string{fmt.Sprintf("link:%d:%s", inbound.Id, email)}

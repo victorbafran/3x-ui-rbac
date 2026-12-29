@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
-	"github.com/mhsanaei/3x-ui/v3/internal/openvpn"
+	"github.com/mhsanaei/3x-ui/v3/internal/ovpnserver"
 	"github.com/mhsanaei/3x-ui/v3/internal/sidecar"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/service"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
@@ -27,13 +27,13 @@ type OpenVPNJob struct {
 // openvpnSidecars is what a tick asks of the openvpn manager.
 type openvpnSidecars interface {
 	HasRunning() bool
-	Reconcile([]openvpn.Instance)
+	Reconcile([]ovpnserver.Instance)
 	ReassertRoutes()
-	CollectTraffic() ([]openvpn.Traffic, []string)
+	CollectTraffic() ([]ovpnserver.Traffic, []string)
 }
 
 // openvpnManager is the openvpn manager; a variable so a test can see what a tick does.
-var openvpnManager = func() openvpnSidecars { return openvpn.GetManager() }
+var openvpnManager = func() openvpnSidecars { return ovpnserver.GetManager() }
 
 // requestPackage installs a sidecar's missing package once per panel run; a
 // variable so a test can see what a tick asked for.
@@ -57,7 +57,7 @@ func (j *OpenVPNJob) Run() {
 	}
 
 	if len(desired) > 0 {
-		requestPackage(openvpn.DistroPackage)
+		requestPackage(ovpnserver.DistroPackage)
 	}
 
 	activeTags := make([]string, 0, len(desired))

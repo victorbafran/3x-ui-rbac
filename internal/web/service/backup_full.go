@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -20,7 +21,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/fullbackup"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 	"github.com/mhsanaei/3x-ui/v3/internal/ocserv"
-	"github.com/mhsanaei/3x-ui/v3/internal/openvpn"
+	"github.com/mhsanaei/3x-ui/v3/internal/ovpnserver"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 )
 
@@ -39,7 +40,7 @@ var backupSets = func() []fullbackup.Set {
 	return []fullbackup.Set{
 		{Kind: "certs", Dir: certissue.Dir, Keep: notTemp, DirMode: 0o700},
 		{Kind: "relay-keys", Dir: relayKeyDir, Keep: notTemp, Flat: true, Private: true, DirMode: 0o700},
-		{Kind: "openvpn", Dir: openvpn.Dir, Keep: openvpnKeyFile.MatchString, Flat: true},
+		{Kind: "openvpn", Dir: ovpnserver.Dir, Keep: openvpnKeyFile.MatchString, Flat: true},
 		{Kind: "ocserv", Dir: ocserv.Dir, Keep: ocservKeyFile.MatchString, Flat: true},
 		{
 			Kind: "node-token", Dir: func() string { return filepath.Dir(tokenKey) },
@@ -117,7 +118,7 @@ func (s *ServerService) importFullBackup(file multipart.File, keepHostSettings b
 	}
 	// Before any file lands: the sidecars restart onto restored keys, and a
 	// database refused afterwards would restart them twice for nothing.
-	if err := checkStagedDB(staged); err != nil {
+	if err := checkStagedDB(context.Background(), staged); err != nil {
 		return err
 	}
 
@@ -185,7 +186,7 @@ func RestoreFullBackupOffline(path string, force bool) error {
 	if head, err := readHead(staged); err != nil || fullbackup.IsArchive(head) {
 		return common.NewError("Invalid full backup: its database is itself an archive")
 	}
-	if err := checkStagedDB(staged); err != nil {
+	if err := checkStagedDB(context.Background(), staged); err != nil {
 		return err
 	}
 	tempPath := dbPath + ".temp"
@@ -291,7 +292,7 @@ func removeSQLite(path string) {
 }
 
 // checkStagedDB refuses, as ImportDB would, a database this panel cannot take.
-func checkStagedDB(path string) error {
+func checkStagedDB(ctx context.Context, path string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return common.NewErrorf("Error reading the backup's database: %v", err)
@@ -307,7 +308,7 @@ func checkStagedDB(path string) error {
 		if err != nil {
 			return common.NewError("pg_restore not found on the server; install the postgresql-client package to restore a PostgreSQL database")
 		}
-		return checkPgRestoreCanRead(bin, path)
+		return checkPgRestoreCanRead(ctx, bin, path)
 	case kind == importKindPgDump:
 		return common.NewError("This file is a PostgreSQL backup; it can only be restored on a panel running PostgreSQL")
 	case kind == importKindSQLiteDB:

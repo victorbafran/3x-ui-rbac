@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { ClipboardManager, LanguageManager } from '@/utils';
 import { daysUntil, resolveSubStatus, type SubStatus } from '../subPageModel';
+import { sanitizeSupportUrl } from '../supportUrl';
 import GlassGauge from './GlassGauge';
 import GlassIcon, { type GlassIconName } from './GlassIcon';
 import GlassTools from './GlassTools';
@@ -139,7 +140,7 @@ export default function GlassPage({ data, lang, now, onLangChange }: GlassPagePr
         ? t('subscription.noExpiry')
         : t('subscription.daysLeftCount', { count: new Intl.NumberFormat(lang).format(days) });
 
-  const support = data.subSupportUrl ?? '';
+  const support = sanitizeSupportUrl(data.subSupportUrl ?? '');
   // Someone who has run out needs a way to renew more than anything else here.
   const supportFirst = support !== '' && stopped;
 

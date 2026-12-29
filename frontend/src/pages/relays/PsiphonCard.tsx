@@ -31,6 +31,7 @@ import {
 import { FormProvider, useForm, useWatch } from 'react-hook-form';
 
 import { FormField, rhfZodValidate } from '@/components/form/rhf';
+import { selectTagRender } from '@/components/form/SelectTag';
 import { usePsiphonInbounds, usePsiphonMutations, usePsiphonState } from '@/api/queries/usePsiphon';
 import {
   PSIPHON_MB_PER_COUNTRY,
@@ -779,6 +780,7 @@ function InboundsSection({
         ) : (
           <Select
             mode="multiple"
+            tagRender={selectTagRender}
             allowClear
             aria-label={t('pages.relays.psiphon.inbounds.countries')}
             style={{ minWidth: 240 }}

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { inboundFromDb } from '@/lib/xray/inbound-from-db';
-import { getInboundClients } from '@/lib/xray/inbound-link';
+import { genWireguardConfigs, genWireguardLinks } from '@/lib/xray/inbound-link';
 import { canEnableTlsFlow, isSS2022 } from '@/lib/xray/protocol-capabilities';
+
+const FALLBACK_HOST = 'panel.example.test';
 
 const BASE_DB_FIELDS = {
   port: 12345,
@@ -50,15 +52,16 @@ describe('inboundFromDb', () => {
     expect((inbound.streamSettings as { security?: string })?.security).toBe('tls');
   });
 
-  // The settings parse strips keys the schema does not list, so a TUN option xray-core
-  // 26.9.30 added and an admin entered as JSON would vanish on the next form save.
-  it('keeps the TUN options xray-core 26.9 added', () => {
+  // The settings parse strips keys the schema does not list, so a TUN option xray-core 26.9.30
+  // or 26.12.22 added and an admin entered as JSON would vanish on the next form save.
+  it('keeps the TUN options newer cores added', () => {
     const inbound = inboundFromDb({
       ...BASE_DB_FIELDS,
       protocol: 'tun',
       settings: {
         name: 'xray0',
         desc: 'MyTun',
+        guid: '01020304-0506-0708-090a-0b0c0d0e0f10',
         gateway: ['10.0.0.1/16'],
         autoSystemDnsToGateway: true,
         autoSystemWfpBlockLeak: ['dns', 'misconfigtun'],
@@ -67,6 +70,7 @@ describe('inboundFromDb', () => {
     });
     expect(inbound.settings).toMatchObject({
       desc: 'MyTun',
+      guid: '01020304-0506-0708-090a-0b0c0d0e0f10',
       autoSystemDnsToGateway: true,
       autoSystemWfpBlockLeak: ['dns', 'misconfigtun'],
     });
@@ -85,6 +89,33 @@ describe('inboundFromDb', () => {
     expect(inbound.settings).toEqual(expect.objectContaining({ accounts: [] }));
     expect(inbound.streamSettings).toEqual({});
     expect(inbound.sniffing).toEqual({});
+  });
+
+  it('feeds genWireguardConfigs + genWireguardLinks for wireguard peers', () => {
+    const raw = {
+      ...BASE_DB_FIELDS,
+      protocol: 'wireguard',
+      settings: {
+        mtu: 1420,
+        secretKey: 'QGVlb2dXc1ZTWGw0ZXBzZndsWmtMaUM5MUlNYjBHWFdYbz0=',
+        peers: [
+          {
+            privateKey: 'iJ2cBkrSGqRwIfYIDIxk7hr5RXfdR93MfJUL7yqkkH8=',
+            publicKey: 'DGSYIcEKAUkA7HhzGSjxLZuV67BR3LeyU0BMLJzNVHQ=',
+            allowedIPs: ['10.0.0.2/32'],
+            keepAlive: 25,
+          },
+        ],
+        noKernelTun: false,
+      },
+      streamSettings: '',
+    };
+    const inbound = inboundFromDb(raw);
+    const configs = genWireguardConfigs({ inbound, remark: 'wg', fallbackHostname: FALLBACK_HOST });
+    expect(configs).toContain('[Interface]');
+    expect(configs).toContain('[Peer]');
+    const links = genWireguardLinks({ inbound, remark: 'wg', fallbackHostname: FALLBACK_HOST });
+    expect(links).toMatch(/^wireguard:\/\//);
   });
 });
 
@@ -169,29 +200,5 @@ describe('protocol-capability helpers with raw coerced shapes', () => {
         streamSettings: { network: 'ws', security: 'tls' },
       }),
     ).toBe(false);
-  });
-});
-
-describe('getInboundClients with schema-shaped inbound', () => {
-  it('returns clients array for vless/vmess/trojan/hysteria', () => {
-    const inbound = inboundFromDb({
-      ...BASE_DB_FIELDS,
-      protocol: 'vless',
-      settings: { clients: [{ id: 'x', email: 'e@test' }], decryption: 'none' },
-      streamSettings: { network: 'tcp', security: 'none' },
-    });
-    expect(getInboundClients(inbound)).toHaveLength(1);
-  });
-
-  it('returns null for non-client protocols (http/mixed/tun/tunnel)', () => {
-    for (const protocol of ['http', 'mixed', 'tun', 'tunnel']) {
-      const inbound = inboundFromDb({
-        ...BASE_DB_FIELDS,
-        protocol,
-        settings: {},
-        streamSettings: '',
-      });
-      expect(getInboundClients(inbound)).toBeNull();
-    }
   });
 });

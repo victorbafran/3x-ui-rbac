@@ -467,7 +467,7 @@ export default function RelaysPage() {
         <AppSidebar />
         <Layout className="content-shell">
           <Layout.Content id="content-layout" className="content-area">
-            <Spin spinning={!isFetched} delay={200} size="large">
+            <Spin spinning={!isFetched} delay={200} size="large" aria-live="off">
               {error ? (
                 <Result
                   status="error"

@@ -2,6 +2,7 @@ package service
 
 import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
+	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 )
 
@@ -21,6 +22,26 @@ func (s *InboundService) GetAllInboundLinksForOwner(host string, ownerId int) ([
 	if err != nil {
 		return nil, err
 	}
+	return ownedInboundLinks(provider, host, ownerId, inbounds)
+}
+
+// GetInboundLinksForOwner is GetAllInboundLinksForOwner for one of the caller's inbounds.
+func (s *InboundService) GetInboundLinksForOwner(host string, ownerId, inboundId int) ([]string, error) {
+	provider := subLinkProvider()
+	if provider == nil {
+		return nil, common.NewError("sub link provider not registered")
+	}
+	if ownerId <= 0 {
+		return s.GetInboundLinks(host, 0, inboundId)
+	}
+	inbound := &model.Inbound{}
+	if err := database.GetDB().Scopes(database.OwnedInbounds(ownerId)).First(inbound, inboundId).Error; err != nil {
+		return nil, err
+	}
+	return ownedInboundLinks(provider, host, ownerId, []*model.Inbound{inbound})
+}
+
+func ownedInboundLinks(provider SubLinkProvider, host string, ownerId int, inbounds []*model.Inbound) ([]string, error) {
 	inboundIds := make([]int, 0, len(inbounds))
 	for _, inbound := range inbounds {
 		inboundIds = append(inboundIds, inbound.Id)

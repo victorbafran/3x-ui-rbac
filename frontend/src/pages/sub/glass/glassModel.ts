@@ -19,7 +19,6 @@ const DOWNLOADS: Record<string, string> = {
   'android-v2rayng': latest('2dust/v2rayNG'),
   'android-happ': latest('Happ-proxy/happ-android'),
   'android-v2box': `${PLAY}dev.hexasoftware.v2box`,
-  'android-sing-box': `${PLAY}io.nekohasekai.sfa`,
   'android-v2raytun': `${PLAY}com.v2raytun.android`,
   'android-incy': `${PLAY}llc.itdev.incy`,
   'ios-streisand': `${APP_STORE}6450534064`,

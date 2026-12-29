@@ -477,7 +477,7 @@ func TestWireguardPanelConfRefusesAnInjectedLine(t *testing.T) {
 		return model.Client{Email: "peer-1", PrivateKey: "clientPrivKey==", PreSharedKey: "psk==", AllowedIPs: []string{"10.0.0.2/32"}},
 			"9.9.9.9", "wg - peer-1"
 	}
-	if c, dns, remark := clean(); !strings.Contains(wireguardPanelConf(c, "serverPubKey==", 0, dns, "wg.example.test:51820", remark), "PresharedKey = psk==") {
+	if c, dns, remark := clean(); !strings.Contains(wireguardPanelConf(c, service.WireguardHints{PublicKey: "serverPubKey==", DNS: dns}, "wg.example.test:51820", remark), "PresharedKey = psk==") {
 		t.Fatal("a clean config does not render")
 	}
 	for name, inject := range map[string]func(*model.Client, *string, *string){
@@ -489,7 +489,7 @@ func TestWireguardPanelConfRefusesAnInjectedLine(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c, dns, remark := clean()
 			inject(&c, &dns, &remark)
-			if conf := wireguardPanelConf(c, "serverPubKey==", 0, dns, "wg.example.test:51820", remark); conf != "" {
+			if conf := wireguardPanelConf(c, service.WireguardHints{PublicKey: "serverPubKey==", DNS: dns}, "wg.example.test:51820", remark); conf != "" {
 				t.Fatalf("rendered an injected %s:\n%s", name, conf)
 			}
 		})
@@ -583,7 +583,7 @@ func TestPanelConfsKeepaliveRangeAndControlCharacters(t *testing.T) {
 	if conf := amneziaWGPanelConf(server, client, "awg.example.test:51820", "awg"); !strings.HasSuffix(conf, "\nPersistentKeepalive = 25-35") {
 		t.Fatalf("AmneziaWG lost its keepalive range:\n%s", conf)
 	}
-	if conf := wireguardPanelConf(client, "serverPubKey==", 0, "", "wg.example.test:51820", "wg"); conf == "" || strings.Contains(conf, "PersistentKeepalive") {
+	if conf := wireguardPanelConf(client, service.WireguardHints{PublicKey: "serverPubKey==", DNS: ""}, "wg.example.test:51820", "wg"); conf == "" || strings.Contains(conf, "PersistentKeepalive") {
 		t.Fatalf("WireGuard wrote a keepalive range:\n%s", conf)
 	}
 	client.KeepAlive = nil

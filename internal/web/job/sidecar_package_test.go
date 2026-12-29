@@ -12,7 +12,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	xuilogger "github.com/mhsanaei/3x-ui/v3/internal/logger"
 	"github.com/mhsanaei/3x-ui/v3/internal/ocserv"
-	"github.com/mhsanaei/3x-ui/v3/internal/openvpn"
+	"github.com/mhsanaei/3x-ui/v3/internal/ovpnserver"
 	"github.com/mhsanaei/3x-ui/v3/internal/sidecar"
 )
 
@@ -24,7 +24,7 @@ func TestATickWithAnInboundToServeAsksForItsPackage(t *testing.T) {
 	savedCisco, savedOpenVPN, savedRequest := ciscoManager, openvpnManager, requestPackage
 	t.Cleanup(func() { ciscoManager, openvpnManager, requestPackage = savedCisco, savedOpenVPN, savedRequest })
 	ciscoManager = func() ciscoSidecars { return &fakeSidecars[ocserv.Instance, ocserv.Traffic]{} }
-	openvpnManager = func() openvpnSidecars { return &fakeSidecars[openvpn.Instance, openvpn.Traffic]{} }
+	openvpnManager = func() openvpnSidecars { return &fakeSidecars[ovpnserver.Instance, ovpnserver.Traffic]{} }
 	var asked []string
 	requestPackage = func(p sidecar.Package) { asked = append(asked, p.Name) }
 

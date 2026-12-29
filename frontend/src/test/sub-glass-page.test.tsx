@@ -109,6 +109,44 @@ describe('the subscription page', () => {
   });
 });
 
+describe('the configs on the subscription page', () => {
+  const openQr = (name: string) => {
+    fireEvent.click(screen.getByRole('button', { name: `QR: ${name}`, hidden: true }));
+    return document.querySelector('dialog')!;
+  };
+
+  it('names a link that carries no name from the name the server sent for it', () => {
+    show({
+      links: [
+        'vless://u@h.example.com:443?type=tcp#One',
+        'tg://proxy?server=203.0.113.7&port=8443&secret=ee00',
+      ],
+      linkRemarks: ['', 'mt-sub-user'],
+    });
+    expect(pageText()).toContain('mt-sub-user');
+    expect(pageText()).not.toContain('Link 2');
+  });
+
+  // A QR code holds 2953 bytes; past that the drawing library throws and blanks the page.
+  it('says a link is too long for a QR code instead of drawing it', () => {
+    HTMLDialogElement.prototype.showModal ??= () => {};
+    const long = (size: number) => `vless://${'a'.repeat(size)}`;
+    show({ links: [long(2945), long(2946)] });
+    expect(openQr('Link 1').querySelector('canvas')).not.toBeNull();
+    const dialog = openQr('Link 2');
+    expect(dialog.querySelector('canvas')).toBeNull();
+    expect(dialog.textContent).toMatch(/Too long to display as a QR code/);
+  });
+
+  it('gives a support button only an address a browser may open safely', () => {
+    show({ subSupportUrl: 'javascript:alert(1)' });
+    expect(screen.queryByText('Support')).toBeNull();
+    cleanup();
+    show({ subSupportUrl: 'https://t.me/sample' });
+    expect(screen.getByText('Support')).toBeTruthy();
+  });
+});
+
 describe('the logins on the subscription page', () => {
   it('shows a login shared by both protocols once, with the note that it opens both', () => {
     show({ ciscoLogins: [cisco('a.example.ir')], openvpnProfiles: [ovpn('Germany')] });
@@ -118,6 +156,19 @@ describe('the logins on the subscription page', () => {
     cleanup();
     show({ ciscoLogins: [cisco('a.example.ir')] });
     expect(pageText()).not.toMatch(/work for both/);
+  });
+
+  // The owner wants each protocol under its own name, and the shared login after both.
+  it('puts each protocol in its own part and the login under both', () => {
+    show({ ciscoLogins: [cisco('a.example.ir')], openvpnProfiles: [ovpn('Germany')] });
+    const [first, second, login, ...rest] = [...entries()[0].querySelectorAll('.part')];
+    expect(rest).toHaveLength(0);
+    expect(first.querySelector('h3')?.textContent).toBe('Cisco AnyConnect');
+    expect(first.textContent).toContain('a.example.ir');
+    expect(first.textContent).not.toContain('Germany');
+    expect(second.querySelector('h3')?.textContent).toBe('OpenVPN');
+    expect(second.textContent).toContain('Germany');
+    expect(login.textContent).toContain('ali');
   });
 
   it('keeps two clients’ logins apart', () => {

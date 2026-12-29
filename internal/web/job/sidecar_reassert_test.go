@@ -10,7 +10,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database/dbtest"
 	xuilogger "github.com/mhsanaei/3x-ui/v3/internal/logger"
 	"github.com/mhsanaei/3x-ui/v3/internal/ocserv"
-	"github.com/mhsanaei/3x-ui/v3/internal/openvpn"
+	"github.com/mhsanaei/3x-ui/v3/internal/ovpnserver"
 )
 
 // fakeSidecars is a sidecar manager with something running that lists what a tick
@@ -31,7 +31,7 @@ func TestEveryTickPutsTheExitRoutesBack(t *testing.T) {
 	xuilogger.InitLogger(logging.ERROR)
 	dbtest.InitDB(t, filepath.Join(t.TempDir(), "x-ui.db"))
 	cisco := &fakeSidecars[ocserv.Instance, ocserv.Traffic]{}
-	ovpn := &fakeSidecars[openvpn.Instance, openvpn.Traffic]{}
+	ovpn := &fakeSidecars[ovpnserver.Instance, ovpnserver.Traffic]{}
 	savedCisco, savedOpenVPN := ciscoManager, openvpnManager
 	t.Cleanup(func() { ciscoManager, openvpnManager = savedCisco, savedOpenVPN })
 	ciscoManager = func() ciscoSidecars { return cisco }

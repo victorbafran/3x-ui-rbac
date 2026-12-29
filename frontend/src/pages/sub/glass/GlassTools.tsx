@@ -10,6 +10,7 @@ import {
   wireguardConfigFromLink,
 } from '@/lib/xray/inbound-link';
 import { parseLinkParts } from '@/lib/xray/link-label';
+import { fitsInQrCode } from '@/pages/inbounds/qr/capacity';
 import { downloadOpenVPN, headingOf, serverValue } from '../loginHelpers';
 import { CISCO_APPS, OPENVPN_APPS, type LoginApp } from '../loginApps';
 import { groupLoginsByCredentials, rawView, type OpenVPNProfile } from '../subPageModel';
@@ -149,10 +150,39 @@ function LoginAppLinks({ apps }: { apps: readonly LoginApp[] }) {
   );
 }
 
-function configRows(links: string[], clientNames: string[]) {
+// One protocol's own part of a login box: what it is, how to set it up, then what it needs.
+function LoginPart({
+  title,
+  icon,
+  hint,
+  apps,
+  children,
+}: {
+  title: string;
+  icon: GlassIconName;
+  hint: string;
+  apps: readonly LoginApp[];
+  children: ReactNode;
+}) {
+  return (
+    <div className="part">
+      {title && (
+        <h3 className="row">
+          <GlassIcon name={icon} />
+          <bdi>{title}</bdi>
+        </h3>
+      )}
+      {hint && <small>{hint}</small>}
+      {hint && <LoginAppLinks apps={apps} />}
+      {children}
+    </div>
+  );
+}
+
+function configRows(links: string[], remarks: string[], clientNames: string[]) {
   const rows = links.map((link, i) => {
     const parts = parseLinkParts(link);
-    const name = parts?.remark || `Link ${i + 1}`;
+    const name = parts?.remark || remarks[i] || `Link ${i + 1}`;
     const isWireguard = link.startsWith('wireguard://') || link.startsWith('wg://');
     const config = isWireguard
       ? wireguardConfigFromLink(link, name)
@@ -201,12 +231,18 @@ export default function GlassTools({
   const platform = platforms.includes(picked) ? picked : platforms[0];
 
   const groups = groupLoginsByCredentials(logins, profiles);
-  const loginTitle =
-    logins.length > 0 && profiles.length > 0
-      ? t('subscription.loginsTitleBoth')
-      : t(logins.length > 0 ? 'subscription.ciscoTitle' : 'subscription.openvpnTitle');
+  const bothProtocols = logins.length > 0 && profiles.length > 0;
+  // How to set a protocol up is told once, in the first box that has it.
+  const firstCisco = groups.findIndex((group) => group.logins.length > 0);
+  const firstOpenVPN = groups.findIndex((group) => group.profiles.length > 0);
+  const loginTitle = bothProtocols
+    ? t('subscription.loginsTitleBoth')
+    : t(logins.length > 0 ? 'subscription.ciscoTitle' : 'subscription.openvpnTitle');
 
-  const configs = useMemo(() => configRows(links, clientNames), [links, clientNames]);
+  const configs = useMemo(
+    () => configRows(links, data.linkRemarks ?? [], clientNames),
+    [links, data.linkRemarks, clientNames],
+  );
   const formats = [
     { label: 'JSON', url: data.subJsonUrl },
     { label: 'Clash / Mihomo', url: data.subClashUrl },
@@ -346,63 +382,81 @@ export default function GlassTools({
       )}
       {groups.length > 0 && (
         <Fold title={loginTitle} icon="key" open={!importable}>
-          {logins.length > 0 && <small>{t('subscription.ciscoHint')}</small>}
-          {logins.length > 0 && <LoginAppLinks apps={CISCO_APPS} />}
-          {profiles.length > 0 && <small>{t('subscription.openvpnHint')}</small>}
-          {profiles.length > 0 && <LoginAppLinks apps={OPENVPN_APPS} />}
-          {groups.map((group) => (
+          {groups.map((group, g) => (
             <div className="entry" key={JSON.stringify([group.username, group.password])}>
-              {group.logins.map((login, i) => {
-                const server = serverValue(login);
-                const heading = localDigits(headingOf(login, t), lang);
-                return (
-                  <div key={`${server}-${i}`}>
-                    <div className="label">
-                      <bdi>{heading || t('subscription.ciscoServer')}</bdi>
-                    </div>
-                    <Field label={server} value={server || '-'} onCopy={onCopy} />
-                  </div>
-                );
-              })}
-              {group.profiles.map((profile, i) => (
-                <button
-                  key={`${profile.url ?? ''}-${i}`}
-                  type="button"
-                  className="full"
-                  disabled={!profile.url || busy === profile.url}
-                  onClick={() => void download(profile)}
+              {group.logins.length > 0 && (
+                <LoginPart
+                  title={bothProtocols ? t('subscription.ciscoTitle') : ''}
+                  icon="globe"
+                  hint={g === firstCisco ? t('subscription.ciscoHint') : ''}
+                  apps={CISCO_APPS}
                 >
-                  <GlassIcon name="down" />
-                  <span>
-                    {t('subscription.openvpnDownload')}{' '}
-                    <bdi>{profile.label || t('subscription.openvpnProfile')}</bdi>
-                  </span>
-                </button>
-              ))}
-              {group.logins.length > 0 && group.profiles.length > 0 && (
-                <small>{t('subscription.loginSharedNote')}</small>
+                  {group.logins.map((login, i) => {
+                    const server = serverValue(login);
+                    const heading = localDigits(headingOf(login, t), lang);
+                    return (
+                      <div key={`${server}-${i}`}>
+                        <div className="label">
+                          <bdi>{heading || t('subscription.ciscoServer')}</bdi>
+                        </div>
+                        <Field label={server} value={server || '-'} onCopy={onCopy} />
+                      </div>
+                    );
+                  })}
+                </LoginPart>
               )}
-              {group.username && (
-                <div>
-                  <div className="label">{t('subscription.loginUsername')}</div>
-                  <Field
-                    label={t('subscription.loginUsername')}
-                    value={group.username}
-                    onCopy={onCopy}
-                  />
-                </div>
+              {group.profiles.length > 0 && (
+                <LoginPart
+                  title={bothProtocols ? t('subscription.openvpnTitle') : ''}
+                  icon="key"
+                  hint={g === firstOpenVPN ? t('subscription.openvpnHint') : ''}
+                  apps={OPENVPN_APPS}
+                >
+                  {group.profiles.map((profile, i) => {
+                    const name = profile.label || t('subscription.openvpnProfile');
+                    return (
+                      <div className="row spread" key={`${profile.url ?? ''}-${i}`}>
+                        <bdi className="grow">{localDigits(name, lang)}</bdi>
+                        <button
+                          type="button"
+                          aria-label={`${t('subscription.openvpnDownload')}: ${name}`}
+                          disabled={!profile.url || busy === profile.url}
+                          onClick={() => void download(profile)}
+                        >
+                          <GlassIcon name="down" />
+                          <span>{t('subscription.openvpnDownload')}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </LoginPart>
               )}
-              {group.password && (
-                <div>
-                  <div className="label">{t('subscription.loginPassword')}</div>
-                  <Field
-                    label={t('subscription.loginPassword')}
-                    value={group.password}
-                    secret
-                    onCopy={onCopy}
-                  />
-                </div>
-              )}
+              <div className="part">
+                {group.username && (
+                  <div>
+                    <div className="label">{t('subscription.loginUsername')}</div>
+                    <Field
+                      label={t('subscription.loginUsername')}
+                      value={group.username}
+                      onCopy={onCopy}
+                    />
+                  </div>
+                )}
+                {group.password && (
+                  <div>
+                    <div className="label">{t('subscription.loginPassword')}</div>
+                    <Field
+                      label={t('subscription.loginPassword')}
+                      value={group.password}
+                      secret
+                      onCopy={onCopy}
+                    />
+                  </div>
+                )}
+                {group.logins.length > 0 && group.profiles.length > 0 && (
+                  <small>{t('subscription.loginSharedNote')}</small>
+                )}
+              </div>
             </div>
           ))}
         </Fold>
@@ -467,11 +521,12 @@ export default function GlassTools({
           <IconButton icon="close" label={t('close')} onClick={() => dialog.current?.close()} />
         </div>
         <div className="qr">
-          {qr.value && (
+          {qr.value && fitsInQrCode(qr.value) && (
             <QRCode
               value={qr.value}
               size={240}
               type="canvas"
+              errorLevel="L"
               marginSize={2}
               bordered={false}
               color="#000000"
@@ -479,11 +534,17 @@ export default function GlassTools({
             />
           )}
         </div>
-        <p className="sub">{t('subscription.qrHint')}</p>
-        <button type="button" className="full" onClick={saveQr}>
-          <GlassIcon name="down" />
-          <span>{t('subscription.saveQr')}</span>
-        </button>
+        {fitsInQrCode(qr.value) ? (
+          <>
+            <p className="sub">{t('subscription.qrHint')}</p>
+            <button type="button" className="full" onClick={saveQr}>
+              <GlassIcon name="down" />
+              <span>{t('subscription.saveQr')}</span>
+            </button>
+          </>
+        ) : (
+          <p className="sub">{t('qrTooLong')}</p>
+        )}
       </dialog>
     </section>
   );

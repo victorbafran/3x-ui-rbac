@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 // operator reads "{{remark}}" where a name belongs. It is invisible in review,
 // because the English file looks perfectly sensible.
 //
-// Two strings were found like this on a live panel. The five below are not
+// Two strings were found like this on a live panel. The ones below are not
 // bugs: they list the tokens an operator types into a field by hand, and are
 // meant to be read literally. Anything new has to be one or the other, and
 // saying which is the point of this test.
@@ -17,6 +17,7 @@ const LITERAL_BY_DESIGN = new Set([
   'pages.settings.subSupportUrlDesc',
   'pages.settings.subProfileUrlDesc',
   'pages.settings.subAnnounceDesc',
+  'pages.hosts.hints.remark',
 ]);
 
 const DIR = join(process.cwd(), '..', 'internal', 'web', 'translation');

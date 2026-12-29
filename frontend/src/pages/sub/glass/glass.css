@@ -580,6 +580,15 @@
     border-radius: 20px;
     background: var(--soft);
   }
+  .part {
+    display: grid;
+    gap: 10px;
+  }
+  .part + .part {
+    margin-top: 6px;
+    padding-top: 14px;
+    border-top: 1px solid var(--track);
+  }
   .wrap {
     flex-wrap: wrap;
   }

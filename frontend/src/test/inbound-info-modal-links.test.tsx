@@ -112,39 +112,8 @@ describe('InboundInfoModal configs from the backend', () => {
   });
 });
 
-describe('InboundInfoModal client links from the backend', () => {
-  it("lists the selected client's links, named by their own remark", async () => {
-    serveInboundLinks([
-      { email: 'alice', links: ['vless://a@h:443#alice'], configs: [] },
-      {
-        email: 'bob',
-        links: [
-          'vless://b@[2001:db8::1]:443#bob%20%C2%B7%20IPv6',
-          'vless://b@h:443#bob%20%C2%B7%20IPv4',
-        ],
-        configs: [],
-      },
-    ]);
-    renderWithProviders(
-      <InboundInfoModal
-        open
-        onClose={() => {}}
-        clientIndex={1}
-        dbInbound={dbInbound('vless', [
-          { email: 'alice', id: 'a', enable: true },
-          { email: 'bob', id: 'b', enable: true },
-        ])}
-      />,
-    );
-
-    await waitFor(() => expect(linkPanels()).toHaveLength(2));
-    expect(linkPanels()).toEqual([
-      [['bob · IPv6'], 'vless://b@[2001:db8::1]:443#bob%20%C2%B7%20IPv6'],
-      [['bob · IPv4'], 'vless://b@h:443#bob%20%C2%B7%20IPv4'],
-    ]);
-  });
-
-  const vlessInbound = dbInbound('vless', [{ email: 'alice', id: 'a', enable: true }]);
+describe('InboundInfoModal peer links', () => {
+  const oneClient = dbInbound('wireguard', [{ email: 'alice', enable: true }]);
 
   // A Host or entry server edited on its own page invalidates nothing under inbounds.
   it('shows an edit made since the window was last open', async () => {
@@ -152,24 +121,28 @@ describe('InboundInfoModal client links from the backend', () => {
     const info = (open: boolean) => (
       <QueryClientProvider client={queryClient}>
         <ThemeProvider>
-          <InboundInfoModal open={open} onClose={() => {}} dbInbound={vlessInbound} />
+          <InboundInfoModal open={open} onClose={() => {}} dbInbound={oneClient} />
         </ThemeProvider>
       </QueryClientProvider>
     );
-    serveInboundLinks([{ email: 'alice', links: ['vless://a@old:443#alice'], configs: [] }]);
+    serveInboundLinks([{ email: 'alice', links: ['wireguard://a@old:443#alice'], configs: [] }]);
     const { rerender } = render(info(true));
-    await waitFor(() => expect(linkPanels()).toEqual([[['alice'], 'vless://a@old:443#alice']]));
+    await waitFor(() =>
+      expect(linkPanels()).toEqual([[['Peer 1 link'], 'wireguard://a@old:443#alice']]),
+    );
 
     rerender(info(false));
-    serveInboundLinks([{ email: 'alice', links: ['vless://a@new:443#alice'], configs: [] }]);
+    serveInboundLinks([{ email: 'alice', links: ['wireguard://a@new:443#alice'], configs: [] }]);
     rerender(info(true));
-    await waitFor(() => expect(linkPanels()).toEqual([[['alice'], 'vless://a@new:443#alice']]));
+    await waitFor(() =>
+      expect(linkPanels()).toEqual([[['Peer 1 link'], 'wireguard://a@new:443#alice']]),
+    );
   });
 
   it('asks for no link the caller may not see', async () => {
-    serveInboundLinks([{ email: 'alice', links: ['vless://a@h:443#alice'], configs: [] }]);
+    serveInboundLinks([{ email: 'alice', links: ['wireguard://a@h:443#alice'], configs: [] }]);
     vi.mocked(HttpUtil.get).mockClear();
-    renderWithProviders(<InboundInfoModal open onClose={() => {}} dbInbound={vlessInbound} />, {
+    renderWithProviders(<InboundInfoModal open onClose={() => {}} dbInbound={oneClient} />, {
       queryClient: resellerQueryClient('clients.viewLinks'),
     });
 

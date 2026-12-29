@@ -216,6 +216,8 @@ export default defineConfig({
           runtime: `((window.X_UI_BASE_PATH||'/')+${JSON.stringify(filename)})`,
         };
       }
+      // A stylesheet cannot read the base path; its fonts sit beside it in assets/.
+      if (hostType === 'css') return { relative: true };
       return undefined;
     },
   },

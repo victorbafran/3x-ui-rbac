@@ -41,6 +41,7 @@ interface SubPageData {
   downloadByte?: string | number;
   uploadByte?: string | number;
   usedByte?: string | number;
+  isOnline?: boolean;
 }
 
 interface Window {

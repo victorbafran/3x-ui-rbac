@@ -22,19 +22,7 @@ export function daysUntil(expireMs: number, now: number): number | null {
   return Math.max(0, Math.ceil((expireMs - now) / DAY_MS));
 }
 
-export function usagePercent(usedByte: number, totalByte: number): number {
-  if (totalByte <= 0) return 0;
-  const pct = (usedByte / totalByte) * 100;
-  return Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) : 0;
-}
-
 export type AppPlatform = 'android' | 'ios';
-
-export function detectPlatform(userAgent: string): AppPlatform {
-  // iPadOS sends a Macintosh UA, and App Store clients also run on Apple-silicon Macs.
-  if (/iphone|ipad|ipod|macintosh/i.test(userAgent)) return 'ios';
-  return 'android';
-}
 
 export interface SubApp {
   name: string;
@@ -141,3 +129,6 @@ export function groupLoginsByCredentials(
     groupOf(profile.username, profile.password).profiles.push(profile);
   return [...groups.values()];
 }
+
+// Without it a browser is shown the page again instead of the file.
+export const rawView = (url: string) => `${url}${url.includes('?') ? '&' : '?'}view=raw`;

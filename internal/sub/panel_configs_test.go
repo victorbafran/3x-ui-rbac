@@ -678,3 +678,42 @@ func TestInboundClientLinksOrderAndFilter(t *testing.T) {
 		t.Fatalf("asked for amy, got %q", got)
 	}
 }
+
+// Each extra WireGuard device gets its own config, named after it; a disabled one is
+// still listed, marked as such.
+func TestTunnelConfigsListEveryWireguardDevice(t *testing.T) {
+	seedSubDB(t)
+	noCountryLabel(t)
+	ib := seedPanelInbound(t, &model.Inbound{
+		Tag: "wg", Protocol: model.WireGuard, Port: 51820,
+		Settings: fmt.Sprintf(`{"secretKey":%q,"clients":[{"email":"user","privateKey":"userKey==","allowedIPs":["10.0.0.2/32"],"wireguardDevices":[`+
+			`{"id":"dev-on","name":"Laptop","enable":true,"privateKey":"laptopKey==","allowedIPs":["10.0.0.3/32"]},`+
+			`{"id":"dev-off","name":"Tablet","privateKey":"tabletKey==","allowedIPs":["10.0.0.4/32"]}]}]}`, panelWGSecret),
+	})
+	seedPanelClient(t, &model.ClientRecord{
+		Email: "user", PrivateKey: "userKey==", AllowedIPs: "10.0.0.2/32",
+	}, ib)
+
+	configs := NewLinkProvider().TunnelConfigsForClient("panel.example.com", reloaded(t, ib), "user")
+	type row struct {
+		id, key, address string
+		disabled         bool
+	}
+	got := make([]row, 0, len(configs))
+	for _, cfg := range configs {
+		key, _ := confValue(cfg.Text, "PrivateKey = ")
+		address, _ := confValue(cfg.Text, "Address = ")
+		got = append(got, row{cfg.DeviceId, key, address, cfg.Disabled})
+		if cfg.DeviceName != "" && !strings.Contains(cfg.Endpoint, cfg.DeviceName) {
+			t.Errorf("config of %q is labelled %q", cfg.DeviceName, cfg.Endpoint)
+		}
+	}
+	want := []row{
+		{"", "userKey==", "10.0.0.2/32", false},
+		{"dev-on", "laptopKey==", "10.0.0.3/32", false},
+		{"dev-off", "tabletKey==", "10.0.0.4/32", true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("device configs = %+v, want %+v", got, want)
+	}
+}

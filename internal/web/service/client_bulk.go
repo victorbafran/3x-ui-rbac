@@ -333,7 +333,7 @@ func (s *ClientService) bulkAttachBatchedNonTunnel(
 						logAttachError(result, "%s -> inbound %d: %v", rec.Email, ibId, err)
 						continue
 					}
-					if err := validateTuicClientEmails(ib.Protocol, []model.Client{finalClient}); err != nil {
+					if err := validateClientOnInbound(tx, ib, finalClient); err != nil {
 						logAttachError(result, "%s -> inbound %d: %v", rec.Email, ibId, err)
 						continue
 					}
@@ -443,7 +443,7 @@ func (s *ClientService) bulkAttachBatchedNonTunnel(
 					logAttachError(result, "%s -> inbound %d: %v", rec.Email, ibId, err)
 					continue
 				}
-				if err := validateTuicClientEmails(ib.Protocol, []model.Client{finalClient}); err != nil {
+				if err := validateClientOnInbound(tx, ib, finalClient); err != nil {
 					logAttachError(result, "%s -> inbound %d: %v", rec.Email, ibId, err)
 					continue
 				}
@@ -1830,7 +1830,7 @@ func (s *ClientService) bulkCreate(inboundSvc *InboundService, payloads []Client
 							break
 						}
 						c := clientWithInboundFlowIdx(clientForInbound, ib, fIdx)
-						if err := validateTuicClientEmails(ib.Protocol, []model.Client{c}); err != nil {
+						if err := validateClientOnInbound(tx, ib, c); err != nil {
 							failClient(err)
 							clientOK = false
 							break
@@ -1881,7 +1881,7 @@ func (s *ClientService) bulkCreate(inboundSvc *InboundService, payloads []Client
 					} else if !addressesFitAmneziaWGInbound(c.AllowedIPs, ib) {
 						c.AllowedIPs = nil
 					}
-					if err := validateTuicClientEmails(ib.Protocol, []model.Client{c}); err != nil {
+					if err := validateClientOnInbound(tx, ib, c); err != nil {
 						failClient(err)
 						clientOK = false
 						break

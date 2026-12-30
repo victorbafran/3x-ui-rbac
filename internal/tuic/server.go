@@ -1056,8 +1056,9 @@ func (s *Server) sendUDPPacketFragments(
 				err = stream.Close()
 			}
 			if err != nil {
+				// A client may stop a stream it has read; the packet's other fragments still go.
 				if peerStoppedStream(stream) {
-					return nil
+					continue
 				}
 				stream.CancelWrite(0)
 				return err

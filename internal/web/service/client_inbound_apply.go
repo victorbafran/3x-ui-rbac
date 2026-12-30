@@ -668,7 +668,7 @@ func (s *ClientService) addInboundClient(inboundSvc *InboundService, data *model
 	if err := validateAmneziaWGClientWrite(oldInbound, clients, ""); err != nil {
 		return false, err
 	}
-	if err := refuseUnroutableHysteriaAuths(oldInbound, clients); err != nil {
+	if err := refuseUnroutableHysteriaAuths(database.GetDB(), oldInbound, clients); err != nil {
 		return false, err
 	}
 

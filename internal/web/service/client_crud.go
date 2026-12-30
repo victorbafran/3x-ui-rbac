@@ -340,7 +340,7 @@ func (s *ClientService) CreateWithContext(ctx context.Context, inboundSvc *Inbou
 		if err := validateAmneziaWGClientWrite(inbound, []model.Client{clientForInbound}, ""); err != nil {
 			return false, fmt.Errorf("inbound %d: %w", ibId, err)
 		}
-		if err := refuseUnroutableHysteriaAuths(inbound, []model.Client{clientForInbound}); err != nil {
+		if err := refuseUnroutableHysteriaAuths(database.GetDB(), inbound, []model.Client{clientForInbound}); err != nil {
 			return false, err
 		}
 		settingsPayload, mErr := json.Marshal(map[string][]model.Client{"clients": {clientForInbound}})
@@ -612,7 +612,7 @@ func (s *ClientService) createBatchedNonTunnel(inboundSvc *InboundService, clien
 				continue
 			}
 			propagateMintedCredentials(&client, clientForInbound)
-			if err := validateTuicClientEmails(ib.Protocol, []model.Client{clientForInbound}); err != nil {
+			if err := validateClientOnInbound(tx, ib, clientForInbound); err != nil {
 				if batch == nil {
 					return fmt.Errorf("inbound %d: %w", ibId, err)
 				}
@@ -881,7 +881,7 @@ func getInboundForClientPreparation(id int, generateSecret bool) (*model.Inbound
 	}
 	var inbound model.Inbound
 	if err := database.GetDB().Select(
-		"id, node_id, protocol, enable, listen, CASE WHEN protocol IN ? THEN settings ELSE '' END AS settings",
+		"id, node_id, protocol, enable, listen, remark, tag, CASE WHEN protocol IN ? THEN settings ELSE '' END AS settings",
 		protocolsWithSettings,
 	).First(&inbound, id).Error; err != nil {
 		return nil, err
@@ -1545,7 +1545,7 @@ func (s *ClientService) update(inboundSvc *InboundService, id int, updated model
 		}
 		// Only a new auth is judged: an edit leaving one as it was must still pass.
 		if updated.Auth != existing.Auth {
-			if err := refuseUnroutableHysteriaAuths(inbound, []model.Client{clientForInbound}); err != nil {
+			if err := refuseUnroutableHysteriaAuths(database.GetDB(), inbound, []model.Client{clientForInbound}); err != nil {
 				return false, err
 			}
 		}
@@ -1810,6 +1810,11 @@ func (s *ClientService) updateBatchedNonTunnel(
 			clientForInbound = clientWithInboundFlowIdx(clientForInbound, ib, idx)
 			if err := validateTuicClientEmails(ib.Protocol, []model.Client{clientForInbound}); err != nil {
 				return err
+			}
+			if clientForInbound.Auth != oldClient.Auth {
+				if err := refuseUnroutableHysteriaAuths(tx, ib, []model.Client{clientForInbound}); err != nil {
+					return err
+				}
 			}
 			if err := validateClientRequiredCredentials(ib.Protocol, clientForInbound); err != nil {
 				return err
@@ -2463,7 +2468,7 @@ func (s *ClientService) attachBatchedNonTunnel(inboundSvc *InboundService, clien
 				return fmt.Errorf("inbound %d: %w", ibId, err)
 			}
 			propagateMintedCredentials(&client, clientForInbound)
-			if err := validateTuicClientEmails(ib.Protocol, []model.Client{clientForInbound}); err != nil {
+			if err := validateClientOnInbound(tx, ib, clientForInbound); err != nil {
 				return fmt.Errorf("inbound %d: %w", ibId, err)
 			}
 			finalClient := clientWithInboundFlowIdx(clientForInbound, ib, idx)

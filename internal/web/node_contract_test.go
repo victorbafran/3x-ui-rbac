@@ -190,6 +190,7 @@ func TestRemoteInboundCatalogScopeAndProjection(t *testing.T) {
 	}
 	owned := masterInbound("owned", true, "private")
 	owned.UserId, owned.Listen = user.Id, "127.0.0.1"
+	// A master manages the whole node, so a reseller's inbound is in its catalog too.
 	other := masterInbound("different owner", true, "private-other")
 	other.UserId, other.Port, other.Tag = user.Id+1, 51002, "in-51002-tcp"
 	if err := db.Create([]*model.Inbound{owned, other}).Error; err != nil {
@@ -233,7 +234,7 @@ func TestRemoteInboundCatalogScopeAndProjection(t *testing.T) {
 			if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
 				t.Fatal(err)
 			}
-			if resp.StatusCode != http.StatusOK || !envelope.Success || len(envelope.Obj) != 1 {
+			if resp.StatusCode != http.StatusOK || !envelope.Success || len(envelope.Obj) != 2 {
 				t.Fatalf("catalog status=%d envelope=%+v", resp.StatusCode, envelope)
 			}
 			got := envelope.Obj[0]

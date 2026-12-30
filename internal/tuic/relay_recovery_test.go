@@ -143,12 +143,17 @@ func TestClientStoppingAReadFragmentStillGetsTheRestOfThePacket(t *testing.T) {
 			}
 		},
 	})
-	authenticatedServerConnection(t, s, id)
+	conn, _ := authenticatedServerConnection(t, s, id)
 
 	payload := strings.Repeat("y", maxStreamFragmentSize) + "tail"
-	audit3SendPacket(t, c, packetTransportStream, 42151, 1, payload)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+	// Xray's own packets fit one fragment, so the two-fragment response is sent directly.
+	sent := make(chan error, 1)
+	go func() {
+		from := &Address{Type: AddrTypeIPv4, IP: net.IPv4(8, 8, 8, 8), Port: 53}
+		sent <- s.sendUDPPacketFragments(ctx, conn, 42151, 1, from, []byte(payload), packetTransportStream)
+	}()
 	var got []byte
 	for frag := range 2 {
 		stream, err := c.AcceptUniStream(ctx)
@@ -168,6 +173,9 @@ func TestClientStoppingAReadFragmentStillGetsTheRestOfThePacket(t *testing.T) {
 		}
 		got = append(got, p...)
 		stream.CancelRead(0)
+	}
+	if err := <-sent; err != nil {
+		t.Fatalf("a stopped stream failed the whole packet: %v", err)
 	}
 	if !stopLanded.Load() {
 		t.Fatal("the client's stop reached the first stream only after its close; the order under test never happened")

@@ -198,7 +198,7 @@ func (s *SubService) PrepareForRequest(host string) {
 		}
 	}
 	s.address = host
-	s.panelAddr = s.panelAddress()
+	s.panelAddr = panelAddress(settings)
 	s.certHosts = map[int]string{}
 	s.usageShown = map[string]bool{}
 	s.statsByEmail = map[string]xray.ClientTraffic{}
@@ -402,15 +402,11 @@ func (s *SubService) loadRemarkSettings(settings service.SubscriptionRenderSetti
 	if settings.ShowIdentityOnAllLinks {
 		s.showIdentityOnAllLinks = true
 	}
-	if mode, err := s.settingService.GetSubRemarkIPFamily(); err == nil {
-		s.remarkIPFamily = mode
-	}
+	s.remarkIPFamily = settings.RemarkIPFamily
 	if settings.InfoNodeEnabled {
 		s.subInfoNodeEnable = true
 	}
-	if lines, err := s.settingService.GetSubInfoLines(); err == nil {
-		s.subInfoLines = lines
-	}
+	s.subInfoLines = settings.InfoLines
 	if settings.ExpiredTemplate != "" {
 		s.subExpiredTemplate = settings.ExpiredTemplate
 	}
@@ -421,12 +417,12 @@ func (s *SubService) loadRemarkSettings(settings service.SubscriptionRenderSetti
 
 // panelAddress is where the admin reaches the panel: its web domain, else the
 // name on its certificate. A config with no address of its own goes there.
-func (s *SubService) panelAddress() string {
-	if d, err := s.settingService.GetWebDomain(); err == nil && d != "" {
-		return d
+func panelAddress(settings service.SubscriptionRenderSettings) string {
+	if settings.PanelHost != "" {
+		return settings.PanelHost
 	}
-	if f, err := s.settingService.GetCertFile(); err == nil && f != "" {
-		return certreload.Host(f)
+	if settings.PanelCertFile != "" {
+		return certreload.Host(settings.PanelCertFile)
 	}
 	return ""
 }

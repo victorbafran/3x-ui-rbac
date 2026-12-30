@@ -178,6 +178,7 @@ func readableLink(t *testing.T, link string) string {
 
 // The per-inbound export must get the subscription's own link for each protocol,
 // through the real route and with nothing from other inbounds.
+// An inbound serving its own certificate is dialled by the name on it.
 func TestScopedShareLinksRenderEachProtocol(t *testing.T) {
 	p := newLinkPanel(t)
 	inbounds := []struct {
@@ -198,7 +199,7 @@ func TestScopedShareLinksRenderEachProtocol(t *testing.T) {
 				"settings":       map[string]any{"clients": []any{}},
 				"streamSettings": map[string]any{"network": "grpc", "security": "tls", "grpcSettings": map[string]any{"serviceName": "tj"}, "tlsSettings": testTLSSettings(t, "edge.example.com", "h2")},
 			},
-			"trojan://BBBBBBBBBBBBBBBBBBBBBB%3D%3D@panel.example.com:39103?alpn=h2&authority=&fp=chrome&security=tls&serviceName=tj&sni=edge.example.com&type=grpc#tj-alice",
+			"trojan://BBBBBBBBBBBBBBBBBBBBBB%3D%3D@edge.example.com:39103?alpn=h2&authority=&fp=chrome&security=tls&serviceName=tj&sni=edge.example.com&type=grpc#tj-alice",
 		},
 		{
 			map[string]any{
@@ -214,7 +215,7 @@ func TestScopedShareLinksRenderEachProtocol(t *testing.T) {
 				"settings":       map[string]any{"version": 2, "clients": []any{}},
 				"streamSettings": map[string]any{"network": "hysteria", "security": "tls", "tlsSettings": testTLSSettings(t, "hy.example.com", "h3"), "hysteriaSettings": map[string]any{"version": 2}},
 			},
-			"hysteria2://hy-auth@panel.example.com:39105?alpn=h3&fp=chrome&security=tls&sni=hy.example.com#hy-alice",
+			"hysteria2://hy-auth@hy.example.com:39105?alpn=h3&fp=chrome&security=tls&sni=hy.example.com#hy-alice",
 		},
 	}
 	ids := make([]int, len(inbounds))
@@ -357,7 +358,7 @@ func TestScopedShareLinksAddressSource(t *testing.T) {
 			},
 		},
 		{
-			name: "fallback child is reached through its master", header: viaProxy, want: proxied + ":39443",
+			name: "fallback child is reached through its master", header: viaProxy, want: "master.example.com:39443",
 			setup: func(t *testing.T, p *linkPanel, id int) int {
 				master := p.addInbound(map[string]any{
 					"remark": "master", "protocol": "vless", "port": 39443, "enable": true,

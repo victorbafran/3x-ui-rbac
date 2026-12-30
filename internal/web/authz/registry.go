@@ -16,6 +16,9 @@ var prefixRules = []prefixRule{
 	{"/panel/api/setting/", Rule{Perm: PermSuperOnly}},
 	{"/panel/api/sub-balancers", Rule{Perm: PermSuperOnly}},
 	{"/panel/api/admins", Rule{Perm: PermSuperOnly}},
+	{"/panel/api/realityWatch/", Rule{Perm: PermSuperOnly}},
+	{"/panel/api/inboundMovePeer/", Rule{Perm: PermSuperOnly}},
+	{"/panel/api/mcp", Rule{Perm: PermSuperOnly}},
 	{"/panel/api/inbounds/", Rule{Perm: PermSuperOnly}},
 	{"/panel/api/clients/", Rule{Perm: PermSuperOnly}},
 	// Host management is a page of its own; an admin with that section runs it.

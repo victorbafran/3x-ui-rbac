@@ -287,7 +287,7 @@ func checkHysteriaAuthsCarryRoute(tx *gorm.DB, inboundId int, name string) error
 
 // refuseUnroutableHysteriaAuths is the same promise kept from the client side:
 // once the inbound has an exit, no client may arrive with an auth no route fits.
-func refuseUnroutableHysteriaAuths(inbound *model.Inbound, clients []model.Client) error {
+func refuseUnroutableHysteriaAuths(tx *gorm.DB, inbound *model.Inbound, clients []model.Client) error {
 	if inbound.Protocol != model.Hysteria {
 		return nil
 	}
@@ -296,7 +296,7 @@ func refuseUnroutableHysteriaAuths(inbound *model.Inbound, clients []model.Clien
 		return nil
 	}
 	var exits int64
-	if err := database.GetDB().Model(&model.Host{}).
+	if err := tx.Model(&model.Host{}).
 		Where("inbound_id = ? AND COALESCE(exit_iface, '') <> ''", inbound.Id).Count(&exits).Error; err != nil {
 		return err
 	}
@@ -304,6 +304,14 @@ func refuseUnroutableHysteriaAuths(inbound *model.Inbound, clients []model.Clien
 		return nil
 	}
 	return fmt.Errorf("%s has an exit country, which a Hysteria client carries in its auth: the auth of %s must be a UUID or 32 hex characters", inboundName(inbound), list)
+}
+
+// validateClientOnInbound is what every batched write asks of a client new to ib.
+func validateClientOnInbound(tx *gorm.DB, ib *model.Inbound, client model.Client) error {
+	if err := validateTuicClientEmails(ib.Protocol, []model.Client{client}); err != nil {
+		return err
+	}
+	return refuseUnroutableHysteriaAuths(tx, ib, []model.Client{client})
 }
 
 // injectExitRoutes adds an outbound per exit and a rule per inbound and route,

@@ -138,7 +138,7 @@ func TestMergeFinalMask_EmptyExtraTcpKeepsBase(t *testing.T) {
 	}
 }
 
-// --- link host of a wildcard-listen inbound: subDomain > webDomain > request host ---
+// --- link host of a wildcard-listen inbound: webDomain > subDomain > request host ---
 
 func TestWildcardInboundLinkHost_Priority(t *testing.T) {
 	initMutDB(t)
@@ -158,14 +158,14 @@ func TestWildcardInboundLinkHost_Priority(t *testing.T) {
 		t.Fatalf("no domains configured: got %q, want the request host", got)
 	}
 
-	set("webDomain", "web.example.com")
-	if got := linkHost(); got != "web.example.com" {
-		t.Fatalf("webDomain fallback: got %q, want web.example.com", got)
-	}
-
 	set("subDomain", "sub.example.com")
 	if got := linkHost(); got != "sub.example.com" {
-		t.Fatalf("subDomain priority: got %q, want sub.example.com", got)
+		t.Fatalf("subDomain fallback: got %q, want sub.example.com", got)
+	}
+
+	set("webDomain", "web.example.com")
+	if got := linkHost(); got != "web.example.com" {
+		t.Fatalf("the panel's own address comes first: got %q, want web.example.com", got)
 	}
 }
 

@@ -85,6 +85,7 @@ func TestNodeTrafficSnapshotPartHTTPContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	ib := &model.Inbound{UserId: 1, Tag: "http-part-1", Enable: true, Port: 46301, Protocol: model.VLESS, Settings: `{"clients":[]}`}
+	// A master's key reads the whole node, a reseller's inbound included.
 	otherUserIb := &model.Inbound{UserId: 2, Tag: "http-part-other", Enable: true, Port: 46302, Protocol: model.VLESS, Settings: `{"clients":[]}`}
 	if err := db.Create(ib).Error; err != nil {
 		t.Fatal(err)
@@ -154,7 +155,7 @@ func TestNodeTrafficSnapshotPartHTTPContract(t *testing.T) {
 	if err := json.Unmarshal(manifestRec.Body.Bytes(), &manifestEnv); err != nil {
 		t.Fatal(err)
 	}
-	if !manifestEnv.Success || !bytes.Equal(bytes.TrimSpace(manifestEnv.Obj.Structure.Inbounds), []byte("null")) || len(manifestEnv.Obj.Structure.InboundRefs) != 1 {
+	if !manifestEnv.Success || !bytes.Equal(bytes.TrimSpace(manifestEnv.Obj.Structure.Inbounds), []byte("null")) || len(manifestEnv.Obj.Structure.InboundRefs) != 2 {
 		t.Fatalf("unexpected split manifest: %s", manifestRec.Body.String())
 	}
 	ref := manifestEnv.Obj.Structure.InboundRefs[0]
@@ -183,7 +184,7 @@ func TestNodeTrafficSnapshotPartHTTPContract(t *testing.T) {
 		t.Fatalf("part PB envelope = %+v (%v)", pbEnv, err)
 	}
 
-	// Cross-user inbound ID is invisible and rejected as stale.
+	// One inbound's token opens no other inbound's part.
 	if rec := doReq(fmt.Sprintf("structurePart=%d&partToken=%s", otherUserIb.Id, ref.Token), "sync-tok", ""); rec.Code != http.StatusConflict {
 		t.Fatalf("cross-user part status = %d, want 409", rec.Code)
 	}

@@ -1030,8 +1030,11 @@ func (s *XrayService) buildXrayConfig(db *gorm.DB, requireComplete, redactOpenVP
 	injectAmneziawgV6Egress(xrayConfig, inbounds)
 
 	var exitHosts []*model.Host
-	if err := database.GetDB().Where("exit_iface <> '' AND is_disabled = ?", false).
+	if err := db.Where("exit_iface <> '' AND is_disabled = ?", false).
 		Order("sort_order asc, id asc").Find(&exitHosts).Error; err != nil {
+		if requireComplete {
+			return nil, err
+		}
 		logger.Warning("read the hosts that leave through an exit:", err)
 	} else {
 		injectExitRoutes(xrayConfig, inbounds, exitHosts)

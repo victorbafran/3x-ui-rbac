@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { act, render, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,7 +7,7 @@ import { useHostMutations } from '@/api/queries/useHostMutations';
 import { BulkAddHostSchema } from '@/schemas/api/host';
 import { DBInbound } from '@/models/dbinbound';
 import InboundInfoModal from '@/pages/inbounds/info/InboundInfoModal';
-import { makeTestQueryClient } from '@/test/test-utils';
+import { makeTestQueryClient, renderWithProviders } from '@/test/test-utils';
 import { HttpUtil } from '@/utils';
 
 // Client emails and host group ids adopted from a node skip the panel's own
@@ -33,7 +33,9 @@ describe('node-reported values stay one URL path segment', () => {
       clientStats: [{ email: hostile, enable: true, up: 1, down: 1, total: 0, expiryTime: 0 }],
     });
 
-    render(<InboundInfoModal open onClose={() => {}} dbInbound={dbInbound} ipLimitEnable />);
+    renderWithProviders(
+      <InboundInfoModal open onClose={() => {}} dbInbound={dbInbound} ipLimitEnable />,
+    );
 
     await waitFor(() => {
       expect(post).toHaveBeenCalledWith(`/panel/api/clients/ips/${encoded}`, undefined, {

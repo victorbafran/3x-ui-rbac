@@ -19,6 +19,10 @@ type SubscriptionRenderSettings struct {
 	CalendarExpireLocation  *time.Location
 	// PublicHost is subDomain, else webDomain: the address links fall back to.
 	PublicHost string
+	// PanelHost is webDomain alone, PanelCertFile the panel's own certificate.
+	PanelHost, PanelCertFile string
+	RemarkIPFamily           string
+	InfoLines                string
 }
 
 // GetSubscriptionRenderSettings loads the presentation settings for one preparation.
@@ -27,7 +31,7 @@ func (s *SettingService) GetSubscriptionRenderSettings() SubscriptionRenderSetti
 	keys := []string{
 		"subHostSortMode", "datepicker", "subShowIdentityOnAllLinks", "subInfoNodeEnable",
 		"subExpiredTemplate", "subTrafficDepletedTemplate", "subCalendarExpireInclusive", "timeLocation",
-		"subDomain", "webDomain",
+		"subDomain", "webDomain", "webCertFile", "subRemarkIPFamily", "subInfoLines",
 	}
 	get := s.getString
 	var rows []model.Setting
@@ -72,5 +76,10 @@ func (s *SettingService) GetSubscriptionRenderSettings() SubscriptionRenderSetti
 	if settings.PublicHost == "" {
 		settings.PublicHost, _ = get("webDomain")
 	}
+	settings.PanelHost, _ = get("webDomain")
+	settings.PanelCertFile, _ = get("webCertFile")
+	family, _ := get("subRemarkIPFamily")
+	settings.RemarkIPFamily = effectiveSubRemarkIPFamily(family)
+	settings.InfoLines, _ = get("subInfoLines")
 	return settings
 }

@@ -19,6 +19,7 @@ function stubWindowLocation(initialHref = 'http://localhost/panel/settings') {
   const state = {
     href: initialHref,
     origin: url.origin,
+    hostname: url.hostname,
     protocol: url.protocol,
     pathname: url.pathname,
     search: url.search,

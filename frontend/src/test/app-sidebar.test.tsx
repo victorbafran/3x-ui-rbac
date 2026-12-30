@@ -121,6 +121,10 @@ test('preserves the active submenu open state across unpinned rail hover collaps
   const view = await renderSidebar(['/settings#general']);
   const sidebarRoot = view.container.querySelector('.ant-sidebar')!;
 
+  // jsdom never matches :hover, so let the mount-time hover check pass before hovering.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  });
   fireEvent.mouseEnter(sidebarRoot);
   await act(async () => {});
   expect(submenuTitle(view.container, '/settings')?.getAttribute('aria-expanded')).toBe('true');

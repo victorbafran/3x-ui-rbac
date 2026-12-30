@@ -259,6 +259,9 @@ func (a *ClientController) lookupSubLinkIdentities(c *gin.Context) {
 }
 
 func (a *ClientController) getBySubId(c *gin.Context) {
+	if a.denyForeignSubId(c, c.Param("subId")) {
+		return
+	}
 	records, err := a.clientService.GetRecordsBySubID(c.Param("subId"))
 	if err == nil && len(records) == 0 {
 		err = gorm.ErrRecordNotFound

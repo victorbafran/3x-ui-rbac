@@ -67,7 +67,7 @@ function row(deviceId?: string, deviceName?: string) {
   };
 }
 
-async function showDevices(state = deviceState(), ...permissions: string[]) {
+async function showDevices(state = deviceState(), ...switchedOff: string[]) {
   renderWithProviders(
     <ClientWireguardDevices
       state={state}
@@ -75,7 +75,7 @@ async function showDevices(state = deviceState(), ...permissions: string[]) {
       clientEmail="alexander"
       configs={[row(), row('phone', 'Phone')]}
     />,
-    permissions.length > 0 ? { queryClient: resellerQueryClient(...permissions) } : undefined,
+    switchedOff.length > 0 ? { queryClient: resellerQueryClient(...switchedOff) } : undefined,
   );
   await screen.findByRole('button', { name: 'Phone copy' });
 }
@@ -117,7 +117,7 @@ describe('WireGuard device rows', () => {
   });
 
   it('lets a reseller who may not edit clients read the devices but not change them', async () => {
-    await showDevices(deviceState(), 'clients.viewLinks');
+    await showDevices(deviceState(), 'clients.edit');
     expect(screen.queryByRole('button', { name: /pages.clients.wgDevices.add/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Phone more' })).toBeNull();
   });

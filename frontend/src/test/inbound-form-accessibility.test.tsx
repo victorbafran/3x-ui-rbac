@@ -120,7 +120,7 @@ describe('Inbound screen-reader interaction', () => {
     const user = renderInbound();
     const strategy = screen.getByRole('combobox', { name: 'Share address strategy' });
     await user.selectOptions(strategy, within(strategy).getByRole('option', { name: 'Custom' }));
-    const address = screen.getByRole('textbox', { name: 'Custom share address' });
+    const address = screen.getByRole('combobox', { name: 'Custom share address' });
     await user.type(address, 'https://example.test/path');
     await user.click(screen.getByRole('tab', { name: 'Stream' }));
     await user.click(screen.getByRole('button', { name: 'Create' }));

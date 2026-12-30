@@ -14,6 +14,7 @@ interface SubPageData {
   subUrl?: string;
   subJsonUrl?: string;
   subClashUrl?: string;
+  subFormat?: 'raw' | 'json' | 'clash';
   subTitle?: string;
   subSupportUrl?: string;
   subUpdates?: number;
@@ -36,11 +37,13 @@ interface SubPageData {
     username?: string;
     password?: string;
   }[];
+  linkRemarks?: string[];
   datepicker?: 'gregorian' | 'jalalian';
   announce?: string;
   downloadByte?: string | number;
   uploadByte?: string | number;
   usedByte?: string | number;
+  isOnline?: boolean;
 }
 
 interface Window {

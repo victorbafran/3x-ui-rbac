@@ -29,7 +29,11 @@ type tunnelTarget struct {
 // tunnelTargets walks an inbound's addresses as its links do: its hosts of format,
 // else its externalProxy, else its own address, a front's IPv6/IPv4 pair in place.
 func (s *SubService) tunnelTargets(inbound *model.Inbound, format string) []tunnelTarget {
-	eps := rawEndpoints(inbound, s.hostEndpoints(inbound, format))
+	hostEps, closed := s.hostEndpoints(inbound, format)
+	if closed {
+		return nil
+	}
+	eps := rawEndpoints(inbound, hostEps)
 	units := s.frontUnits(inbound, eps)
 	if units == nil {
 		units = []frontUnit{{inbound: inbound, eps: eps}}
@@ -108,11 +112,11 @@ func (s *SubService) tunnelPlan(inbound *model.Inbound) *tunnelPlan {
 	p := &tunnelPlan{inbound: inbound}
 	switch inbound.Protocol {
 	case model.WireGuard:
-		publicKey, mtu, dns := service.InboundWireguardHints(string(inbound.Protocol), inbound.Settings)
+		hints := service.InboundWireguardHints(string(inbound.Protocol), inbound.Settings)
 		p.targets = s.tunnelTargets(inbound, "raw")
 		p.render = func(t tunnelTarget, c model.Client) (string, string) {
 			remark := withRemarkSuffix(joinRemark(label, t.hostRemark, c.Email, c.Comment), t.mark)
-			return remark, wireguardPanelConf(c, publicKey, mtu, dns, joinHostPort(t.address, t.port), remark)
+			return remark, wireguardPanelConf(c, hints, joinHostPort(t.address, t.port), remark)
 		}
 	case model.AmneziaWG:
 		var parsed amneziawg.InboundSettings
@@ -174,6 +178,23 @@ func (p *tunnelPlan) configs(c model.Client) []service.TunnelConfig {
 			Remark:    remark,
 			Text:      text,
 		})
+	}
+	return out
+}
+
+// allDeviceConfigs is configs for the client's primary WireGuard device and then each
+// extra one, a disabled device's marked so the panel can list it.
+func (p *tunnelPlan) allDeviceConfigs(c model.Client) []service.TunnelConfig {
+	out := p.configs(c)
+	if p.inbound.Protocol != model.WireGuard {
+		return out
+	}
+	for _, device := range c.WireguardDevices {
+		for _, cfg := range p.configs(wireguardDeviceClient(c, device)) {
+			cfg.DeviceId, cfg.DeviceName, cfg.Disabled = device.Id, device.Name, !device.Enable
+			cfg.Endpoint = joinRemark(device.Name, cfg.Endpoint)
+			out = append(out, cfg)
+		}
 	}
 	return out
 }
@@ -286,15 +307,16 @@ func confText(lines []string) string {
 
 // wireguardPanelConf is the WireGuard .conf the panel offers a client, line for
 // line what the clients page built in the browser before; "" as confText refuses.
-func wireguardPanelConf(c model.Client, publicKey string, mtu int, dns, endpoint, remark string) string {
+func wireguardPanelConf(c model.Client, hints service.WireguardHints, endpoint, remark string) string {
+	dns := hints.DNS
 	if dns == "" {
 		dns = "1.1.1.1, 1.0.0.1"
 	}
 	lines := []string{"[Interface]", "PrivateKey = " + c.PrivateKey, "Address = " + tunnelAddress(c, "10.0.0.2/32"), "DNS = " + dns}
-	if mtu > 0 {
-		lines = append(lines, "MTU = "+strconv.Itoa(mtu))
+	if hints.MTU > 0 {
+		lines = append(lines, "MTU = "+strconv.Itoa(hints.MTU))
 	}
-	return confText(append(lines, peerLines(publicKey, c, endpoint, remark)...))
+	return confText(append(lines, peerLines(hints.PublicKey, hints.ClientAllowedIPs, c, endpoint, remark)...))
 }
 
 // amneziaWGPanelConf is the AmneziaWG .conf the panel offers, as the clients page
@@ -351,11 +373,11 @@ func amneziaWGPanelConf(server *amneziawg.ServerSettings, c model.Client, endpoi
 	if server.DisableCookies {
 		lines = append(lines, "DisableCookies = on")
 	}
-	return confText(append(lines, awgPeerLines(server.PublicKey, c, endpoint, remark)...))
+	return confText(append(lines, awgPeerLines(server.PublicKey, server.ClientAllowedIPs, c, endpoint, remark)...))
 }
 
 // peerLines closes a .conf in wg-quick(8)'s peer order, the remark as a comment above it.
-func peerLines(publicKey string, c model.Client, endpoint, remark string) []string {
+func peerLines(publicKey, clientAllowedIPs string, c model.Client, endpoint, remark string) []string {
 	lines := []string{""}
 	if remark != "" {
 		lines = append(lines, "# "+remark)
@@ -364,7 +386,11 @@ func peerLines(publicKey string, c model.Client, endpoint, remark string) []stri
 	if c.PreSharedKey != "" {
 		lines = append(lines, "PresharedKey = "+c.PreSharedKey)
 	}
-	lines = append(lines, "AllowedIPs = 0.0.0.0/0, ::/0", "Endpoint = "+endpoint)
+	allowedIPs := strings.TrimSpace(clientAllowedIPs)
+	if allowedIPs == "" {
+		allowedIPs = "0.0.0.0/0, ::/0"
+	}
+	lines = append(lines, "AllowedIPs = "+allowedIPs, "Endpoint = "+endpoint)
 	if ka := c.KeepAliveSeconds(); ka > 0 {
 		lines = append(lines, "PersistentKeepalive = "+strconv.Itoa(ka))
 	}
@@ -373,14 +399,14 @@ func peerLines(publicKey string, c model.Client, endpoint, remark string) []stri
 
 // awgPeerLines is peerLines for AmneziaWG, whose keepalive may be a "min-max" range
 // (#6881), written as the subscription's vpn:// link writes it; WireGuard has none.
-func awgPeerLines(publicKey string, c model.Client, endpoint, remark string) []string {
+func awgPeerLines(publicKey, clientAllowedIPs string, c model.Client, endpoint, remark string) []string {
 	ranged := c.KeepAlive != nil && strings.Contains(c.KeepAliveText(), "-") && c.KeepAlive.Validate(true) == nil
 	if !ranged {
-		return peerLines(publicKey, c, endpoint, remark)
+		return peerLines(publicKey, clientAllowedIPs, c, endpoint, remark)
 	}
 	scalar := c
 	scalar.KeepAlive = nil
-	return append(peerLines(publicKey, scalar, endpoint, remark), "PersistentKeepalive = "+c.KeepAliveText())
+	return append(peerLines(publicKey, clientAllowedIPs, scalar, endpoint, remark), "PersistentKeepalive = "+c.KeepAliveText())
 }
 
 // tuicPanelYAML is the TUIC Clash YAML the panel offers, as the clients page built it,

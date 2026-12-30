@@ -1,28 +1,26 @@
 import { createRoot } from 'react-dom/client';
-import { message } from 'antd';
 import 'antd/dist/reset.css';
 
 import { readyI18n } from '@/i18n/react';
 import { AntdRootConfig } from '@/i18n/AntdRootConfig';
-import { ThemeProvider } from '@/hooks/useTheme';
-import { QueryProvider } from '@/api/QueryProvider';
-import SubPage from '@/pages/sub/SubPage';
+import { LanguageManager } from '@/utils';
+import GlassPage from '@/pages/sub/glass/GlassPage';
+import { chooseLanguage, settleLanguage } from '@/pages/sub/glass/language';
 
-const messageContainer = document.getElementById('message');
-if (messageContainer) {
-  message.config({ getContainer: () => messageContainer });
-}
+const openedAt = Date.now();
+settleLanguage();
 
 readyI18n('subscription').then(() => {
   const root = document.getElementById('app');
   if (root) {
     createRoot(root).render(
       <AntdRootConfig>
-        <ThemeProvider>
-          <QueryProvider>
-            <SubPage />
-          </QueryProvider>
-        </ThemeProvider>
+        <GlassPage
+          data={window.__SUB_PAGE_DATA__ ?? {}}
+          lang={LanguageManager.getLanguage('subscription')}
+          now={openedAt}
+          onLangChange={chooseLanguage}
+        />
       </AntdRootConfig>,
     );
   }

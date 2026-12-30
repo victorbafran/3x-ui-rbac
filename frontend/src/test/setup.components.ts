@@ -3,6 +3,7 @@ import { cleanup } from '@testing-library/react';
 import i18next from 'i18next';
 import { initReactI18next } from 'react-i18next';
 
+import { INTERPOLATION } from '@/i18n/react';
 import enUS from '../../../internal/web/translation/en-US.json';
 
 // RTL sets this from a global beforeAll, which never runs with `globals: false`.
@@ -75,7 +76,7 @@ if (!i18next.isInitialized) {
     lng: 'en-US',
     fallbackLng: 'en-US',
     resources: { 'en-US': { translation: enUS } },
-    interpolation: { escapeValue: false, prefix: '{', suffix: '}' },
+    interpolation: INTERPOLATION,
     returnNull: false,
   });
 }
@@ -104,54 +105,30 @@ afterEach(async () => {
 });
 
 import { HttpUtil, Msg } from '@/utils';
+import { TEST_ADMIN_ME } from './test-admin';
 
-// Every permission key the panel knows, mirroring authz.AllPermissions. A
-// component test renders as a super admin unless it says otherwise, because
-// the alternative is worse: an empty /admins/me fails its schema, every
-// can() reads false, and a test asserting on a permission-gated control
-// fails with "unable to find button" — which names the wrong cause.
-const ALL_PERMISSIONS = [
-  'sections.inbounds',
-  'sections.clients',
-  'sections.groups',
-  'sections.hosts',
-  'sections.nodes',
-  'sections.outbounds',
-  'sections.routing',
-  'sections.xray',
-  'sections.settings',
-  'sections.admins',
-  'clients.create',
-  'clients.edit',
-  'clients.delete',
-  'clients.resetTraffic',
-  'clients.unlimitedData',
-  'clients.unlimitedExpiry',
-  'clients.viewLinks',
-  'inbounds.create',
-  'inbounds.edit',
-  'inbounds.delete',
-  'inbounds.resetTraffic',
-];
-
-const TEST_ADMIN_ME = {
-  id: 1,
-  username: 'test-admin',
-  role: 'super_admin',
-  permissions: Object.fromEntries(ALL_PERMISSIONS.map((key) => [key, true])),
-  clientCount: 0,
-  expireAt: 0,
-  trafficQuota: 0,
-  usedUp: 0,
-  usedDown: 0,
-  usersLimit: 0,
-};
+// A test that serves its own HTTP answers rarely knows /admins/me; until an answer or a
+// seeded cache names somebody, the reader is that super admin.
+const canAnything = () => true;
+vi.mock('@/api/queries/useMeQuery', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/queries/useMeQuery')>();
+  return {
+    ...actual,
+    useMeQuery: () => {
+      const result = actual.useMeQuery();
+      return result.me?.role ? result : { ...result, me: TEST_ADMIN_ME, can: canAnything };
+    },
+  };
+});
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 vi.spyOn(HttpUtil, 'post').mockResolvedValue({ success: true, obj: {} } as any);
 // Array-returning endpoints must resolve to [] so Zod list schemas validate.
 vi.spyOn(HttpUtil, 'get').mockImplementation(async (url: string) => {
   if (url.includes('/panel/api/admins/me')) return new Msg(true, '', TEST_ADMIN_ME);
-  const isList = url.includes('/panel/api/inbounds/options') || url.includes('/panel/api/hosts/');
+  const isList =
+    url.includes('/panel/api/inbounds/options') ||
+    url.includes('/panel/api/hosts/') ||
+    url.endsWith('/fallbacks');
   return new Msg(true, '', isList ? [] : {});
 });

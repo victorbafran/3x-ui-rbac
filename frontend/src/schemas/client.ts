@@ -52,6 +52,8 @@ export const ClientRecordSchema = z
     inboundIds: nullableNumberArray.optional(),
     traffic: ClientTrafficSchema.nullable().optional(),
     reverse: z.object({ tag: z.string().optional() }).loose().nullable().optional(),
+    wireguardDevices: z.array(z.unknown()).nullable().optional(),
+    wgDeviceLimit: z.number().int().optional(),
     privateKey: z.string().optional(),
     publicKey: z.string().optional(),
     allowedIPs: z.string().optional(),
@@ -79,6 +81,15 @@ export const InboundOptionSchema = z
     mtprotoDomain: z.string().optional(),
     // Hosting node id; absent/null for this panel's own inbounds (#4997).
     nodeId: z.number().nullable().optional(),
+    // Share-host resolution inputs, mirroring the backend resolveInboundAddress so
+    // the clients page picks the same WireGuard endpoint host as the subscription:
+    // the hosting node address, the inbound listen, and its share-address strategy.
+    nodeAddress: z.string().optional(),
+    listen: z.string().optional(),
+    shareAddr: z.string().optional(),
+    shareAddrStrategy: z.string().optional(),
+    // A TLS inbound's serverName, the SNI its share links carry unless a host replaces it.
+    tlsServerName: z.string().optional(),
   })
   .loose();
 
@@ -149,11 +160,16 @@ export const ClientHydrateSchema = z.object({
 });
 
 export const BulkAdjustResultSchema = z.object({
+  skippedCount: z.number().optional(),
   adjusted: z.number(),
   skipped: z.array(z.object({ email: z.string(), reason: z.string() })).optional(),
+  externalLinks: z
+    .object({ added: z.number().int(), skipped: z.number().int(), errors: z.number().int() })
+    .optional(),
 });
 
 export const BulkDeleteResultSchema = z.object({
+  skippedCount: z.number().optional(),
   deleted: z.number(),
   skipped: z.array(z.object({ email: z.string(), reason: z.string() })).optional(),
 });
@@ -210,13 +226,18 @@ export const OnlineByNodeSchema = z
   .transform((v) => v ?? {});
 
 export const ActiveInboundsByNodeSchema = z
-  .record(z.string(), nullableStringArray)
+  .record(z.string(), z.array(z.string()).nullable())
   .nullable()
   .transform((v) => v ?? {});
 
 export const GroupSummarySchema = z.object({
+  id: z.number(),
   name: z.string(),
   clientCount: z.number(),
+  hostGroupIds: z
+    .array(z.string())
+    .nullish()
+    .transform((v) => v ?? []),
   trafficUsed: z
     .number()
     .nullable()
@@ -250,6 +271,7 @@ export const ClientFormSchema = z.object({
     .string()
     .trim()
     .min(1, 'pages.clients.email')
+    .refine((v) => v !== '.' && v !== '..', 'pages.clients.emailReservedName')
     .refine((v) => !hasForbiddenClientChars(v), 'pages.clients.emailInvalidChars'),
   subId: z.string().refine((v) => !hasForbiddenClientChars(v), 'pages.clients.subIdInvalidChars'),
   uuid: z.string(),
@@ -360,3 +382,26 @@ export type ClientBulkAddFormValues = z.infer<typeof ClientBulkAddFormSchema>;
 export type ClientBulkAdjustFormValues = z.infer<typeof ClientBulkAdjustFormSchema>;
 export type ClientFormValues = z.infer<typeof ClientFormSchema>;
 export type GroupSummary = z.infer<typeof GroupSummarySchema>;
+
+export const WireguardDeviceSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  enable: z.boolean(),
+  privateKey: z.string(),
+  publicKey: z.string(),
+  allowedIPs: z.array(z.string()),
+  preSharedKey: z.string().optional().default(''),
+});
+
+export const WireguardDevicesSchema = z.object({
+  limit: z.number().int(),
+  inbounds: z.array(
+    z.object({
+      inboundId: z.number().int(),
+      devices: z.array(WireguardDeviceSchema),
+    }),
+  ),
+});
+
+export type WireguardDevice = z.infer<typeof WireguardDeviceSchema>;
+export type WireguardDevices = z.infer<typeof WireguardDevicesSchema>;

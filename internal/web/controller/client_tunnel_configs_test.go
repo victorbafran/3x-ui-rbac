@@ -27,6 +27,10 @@ type tunnelConfigRecorder struct {
 
 func (p *tunnelConfigRecorder) SubLinksForSubId(string, string) ([]string, error) { return nil, nil }
 
+func (p *tunnelConfigRecorder) HandImportSubLinksForSubId(string, string) ([]string, error) {
+	return nil, nil
+}
+
 func (p *tunnelConfigRecorder) LinksForClient(string, *model.Inbound, string) []string { return nil }
 
 func (p *tunnelConfigRecorder) LinksForInbounds(string, []*model.Inbound) []string { return nil }

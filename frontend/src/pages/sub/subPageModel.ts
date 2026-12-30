@@ -1,3 +1,5 @@
+import { Base64 } from '@/utils';
+
 const DAY_MS = 86_400_000;
 
 export type SubStatus = 'active' | 'unlimited' | 'expired' | 'depleted' | 'disabled';
@@ -22,19 +24,7 @@ export function daysUntil(expireMs: number, now: number): number | null {
   return Math.max(0, Math.ceil((expireMs - now) / DAY_MS));
 }
 
-export function usagePercent(usedByte: number, totalByte: number): number {
-  if (totalByte <= 0) return 0;
-  const pct = (usedByte / totalByte) * 100;
-  return Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) : 0;
-}
-
 export type AppPlatform = 'android' | 'ios';
-
-export function detectPlatform(userAgent: string): AppPlatform {
-  // iPadOS sends a Macintosh UA, and App Store clients also run on Apple-silicon Macs.
-  if (/iphone|ipad|ipod|macintosh/i.test(userAgent)) return 'ios';
-  return 'android';
-}
 
 export interface SubApp {
   name: string;
@@ -53,15 +43,10 @@ export function buildSubApps({
   subTitle,
 }: SubAppSource): Record<AppPlatform, SubApp[]> {
   const encSub = encodeURIComponent(subUrl);
-  const profileName = encodeURIComponent(subTitle || sId);
 
   const v2box = {
     name: 'V2Box',
     url: `v2box://install-sub?url=${encSub}&name=${encodeURIComponent(sId)}`,
-  };
-  const singBox = {
-    name: 'Sing-box',
-    url: `sing-box://import-remote-profile?url=${encSub}#${profileName}`,
   };
   const v2raytun = { name: 'V2RayTun', url: `v2raytun://import/${subUrl}` };
   const happ = { name: 'Happ', url: `happ://add/${subUrl}` };
@@ -73,7 +58,6 @@ export function buildSubApps({
     android: [
       v2box,
       { name: 'V2RayNG', url: `v2rayng://install-config?url=${encSub}` },
-      singBox,
       v2raytun,
       happ,
       incy,
@@ -81,7 +65,7 @@ export function buildSubApps({
     ios: [
       {
         name: 'Shadowrocket',
-        url: `shadowrocket://add/sub://${btoa(rocketSource)}?remark=${rocketRemark}`,
+        url: `shadowrocket://add/sub://${Base64.encode(rocketSource, false)}?remark=${rocketRemark}`,
       },
       v2box,
       { name: 'Streisand', url: `streisand://import/${encSub}` },
@@ -141,3 +125,6 @@ export function groupLoginsByCredentials(
     groupOf(profile.username, profile.password).profiles.push(profile);
   return [...groups.values()];
 }
+
+// Without it a browser is shown the page again instead of the file.
+export const rawView = (url: string) => `${url}${url.includes('?') ? '&' : '?'}view=raw`;

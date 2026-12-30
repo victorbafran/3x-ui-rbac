@@ -13,7 +13,6 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database/dbtest"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/fullbackup"
-	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
 
 var realBackupSets = backupSets
@@ -40,12 +39,7 @@ func setupFullBackup(t *testing.T) {
 	dbDir := t.TempDir()
 	t.Setenv("XUI_DB_FOLDER", dbDir)
 	dbtest.InitDB(t, filepath.Join(dbDir, "x-ui.db"))
-	bin := t.TempDir()
-	t.Setenv("XUI_BIN_FOLDER", bin)
-	t.Setenv("XUI_LOG_FOLDER", t.TempDir())
-	if err := os.WriteFile(filepath.Join(bin, xray.GetBinaryName()), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	sqliteImportTestCore(t)
 	t.Cleanup(func() { backupSets = realBackupSets })
 }
 

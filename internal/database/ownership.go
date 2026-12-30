@@ -24,3 +24,13 @@ func OwnedInbounds(ownerId int) func(*gorm.DB) *gorm.DB {
 		return tx.Where(OwnedInboundCond("inbounds"), ownerId, ownerId)
 	}
 }
+
+// OwnedInboundsAs is OwnedInbounds for a query that names the inbounds table alias.
+func OwnedInboundsAs(alias string, ownerId int) func(*gorm.DB) *gorm.DB {
+	return func(tx *gorm.DB) *gorm.DB {
+		if ownerId <= 0 {
+			return tx
+		}
+		return tx.Where(OwnedInboundCond(alias), ownerId, ownerId)
+	}
+}

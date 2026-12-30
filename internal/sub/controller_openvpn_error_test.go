@@ -10,7 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/mhsanaei/3x-ui/v3/internal/openvpn"
+	"github.com/mhsanaei/3x-ui/v3/internal/ovpnserver"
 )
 
 // profileErrorResponse renders the profile the way subOpenVPN does and answers
@@ -31,11 +31,11 @@ func profileErrorResponse(t *testing.T, installed bool, keysOnDisk bool, address
 		if installed {
 			return nil
 		}
-		return openvpn.ErrNotInstalled
+		return ovpnserver.ErrNotInstalled
 	}
 	t.Cleanup(func() { openvpnAvailable = saved })
 
-	_, err := openvpn.Render(openvpn.Instance{Id: 3, Port: 1194}, openvpn.Profile{Address: address})
+	_, err := ovpnserver.Render(ovpnserver.Instance{Id: 3, Port: 1194}, ovpnserver.Profile{Address: address})
 	if err == nil {
 		t.Fatal("the profile rendered; this test needs one that cannot")
 	}

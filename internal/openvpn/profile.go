@@ -1,173 +1,231 @@
 package openvpn
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/hamedsanaei/openvpn-go/client"
+	"github.com/hamedsanaei/openvpn-go/profile"
 )
 
-// The .ovpn file is the whole of what a customer gets. Everything it needs is
-// embedded in it — the authority, the shared key — because a profile that
-// refers to files beside it is one a customer has to install rather than
-// open, and most of them will not manage it.
+const (
+	Protocol         = "openvpn"
+	expressVPNManual = "expressvpn-manual"
+	// MaxProfileBytes also bounds the modal's paste and file inputs.
+	MaxProfileBytes = 128 << 10
+	maxOutbounds    = 16
+)
 
-// Profile describes one file for one customer.
-type Profile struct {
-	// Address is what the customer's client connects to: a hostname when the
-	// operator has one, the server's address otherwise.
-	Address string
-	// Address6 is a front's IPv6 or its AAAA-only name, a remote ahead of Address
-	// so the client tries it first and falls back; "" when there is none.
-	Address6 string
-	// Label names the file for them, which is what their client shows in its
-	// list of connections.
-	Label string
+// ExperimentalEnabled reports whether managed OpenVPN is available on this panel.
+func ExperimentalEnabled() bool {
+	value := strings.TrimSpace(os.Getenv("XUI_EXPERIMENTAL_OPENVPN"))
+	return value == "" || value == "1"
 }
 
-// ErrControlCharacter refuses a profile value with a line break or other control
-// character in it, as the .conf builders do: a break starts a directive of its own.
-var ErrControlCharacter = errors.New("holds a control character")
-
-// ErrNotStarted is a profile asked for before the inbound first started: its
-// authority and shared key are made on that start and are not on disk yet.
-var ErrNotStarted = errors.New("the inbound has not started yet")
-
-// ErrNoAddress is a profile with nothing for the customer's client to dial.
-var ErrNoAddress = errors.New("no address for the customer to connect to")
-
-func isControlCharacter(r rune) bool { return r < 0x20 || r == 0x7f }
-
-// Render writes the profile for an instance.
-//
-// The client half of the leak protection lives here as well as in the pushed
-// options. Pushing is a request the client may ignore; these are in the
-// customer's own file and apply even to a client that ignores what is pushed.
-func Render(inst Instance, p Profile) (string, error) {
-	for field, v := range map[string]string{"label": p.Label, "address": p.Address, "IPv6 address": p.Address6} {
-		if strings.ContainsFunc(v, isControlCharacter) {
-			return "", fmt.Errorf("the profile's %s: %w", field, ErrControlCharacter)
-		}
-	}
-	ca, err := os.ReadFile(caCertPathForID(inst.Id))
-	if err != nil {
-		return "", fmt.Errorf("the certificate authority for inbound %d is missing: %w: %w", inst.Id, ErrNotStarted, err)
-	}
-	key, err := os.ReadFile(tlsAuthPathForID(inst.Id))
-	if err != nil {
-		return "", fmt.Errorf("the shared key for inbound %d is missing: %w: %w", inst.Id, ErrNotStarted, err)
-	}
-
-	address := remoteHost(p.Address)
-	if address == "" {
-		return "", ErrNoAddress
-	}
-
-	var b strings.Builder
-	w := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-
-	if label := strings.TrimSpace(p.Label); label != "" {
-		w("# %s", label)
-	}
-	w("client")
-	w("dev tun")
-	w("proto %s", clientProto(inst))
-	address6 := remoteHost(p.Address6)
-	fallsBack := address6 != "" && address6 != address
-	if fallsBack {
-		w("remote %s %d", address6, inst.Port)
-	}
-	w("remote %s %d", address, inst.Port)
-	if fallsBack {
-		// A dead IPv6 path must not cost two minutes: OpenVPN 2 and 3 read the
-		// first line, OpenVPN for Android only the second (an alias in OpenVPN 2.4+).
-		w("server-poll-timeout 10")
-		w("connect-timeout 10")
-	}
-	// A name that moves, or a server that is restarting, should be waited for
-	// rather than treated as a dead profile.
-	w("resolv-retry infinite")
-	w("nobind")
-	w("persist-key")
-	w("persist-tun")
-
-	// The customer types a name and a password. Without this line the client
-	// has no idea it should ask for them and fails with a handshake error
-	// that says nothing about credentials.
-	w("auth-user-pass")
-	// There is no client certificate in this profile, and a client that is not
-	// told so stops to ask the customer to pick one out of their phone's
-	// keychain — a question they have no way to answer. This is the line the
-	// OpenVPN clients read to mean "username and password only".
-	w("setenv CLIENT_CERT 0")
-	// The server's certificate must carry the server extended-key-usage, so a
-	// certificate issued for something else cannot stand in for it. This is
-	// the whole of what the client checks: there is deliberately no
-	// verify-x509-name, which pins a subject name this panel never fixes.
-	w("remote-cert-tls server")
-
-	w("data-ciphers AES-256-GCM:AES-128-GCM")
-	w("data-ciphers-fallback AES-256-GCM")
-	w("auth SHA256")
-	w("tls-version-min 1.2")
-
-	// The server pushes these too. They are repeated here because a push is a
-	// request: a client that ignores it would send every name it looks up to
-	// the customer's own provider, and every IPv6 packet straight out of
-	// their own connection with their real address on it.
-	w("block-ipv6")
-	w("setenv opt block-outside-dns")
-	w("verb 3")
-
-	w("")
-	w("<ca>")
-	b.WriteString(ensureTrailingNewline(string(ca)))
-	w("</ca>")
-	w("<tls-crypt>")
-	b.WriteString(ensureTrailingNewline(string(key)))
-	w("</tls-crypt>")
-	return b.String(), nil
+// Settings is kept in the administrative Xray template. Profile material and
+// credentials are deliberately preserved as literal strings.
+type Settings struct {
+	Profile     string `json:"profile"`
+	Username    string `json:"username"`
+	Password    string `json:"password"`
+	Disabled    bool   `json:"disabled,omitempty"`
+	ServerName  string `json:"serverName,omitempty"`
+	ProfileMode string `json:"profileMode,omitempty"`
 }
 
-// remoteHost is an address as a remote line takes it: OpenVPN reads an IPv6
-// literal bare, and "[2001:db8::1]" is a host name it fails to resolve.
-func remoteHost(addr string) string {
-	return strings.Trim(strings.TrimSpace(addr), "[]")
-}
-
-// clientProto is the client's spelling. The server says tcp-server; a client
-// saying the same thing refuses to start.
-func clientProto(inst Instance) string {
-	if inst.UseTCP {
-		return "tcp-client"
+func IsOutbound(raw json.RawMessage) bool {
+	var header struct {
+		Protocol string `json:"protocol"`
 	}
-	return "udp"
+	return json.Unmarshal(raw, &header) == nil && strings.EqualFold(header.Protocol, Protocol)
 }
 
-func ensureTrailingNewline(s string) string {
-	if strings.HasSuffix(s, "\n") {
-		return s
+type configuredOutbound struct {
+	Tag      string   `json:"tag"`
+	Protocol string   `json:"protocol"`
+	Settings Settings `json:"settings"`
+}
+
+func parseOutbound(raw json.RawMessage) (configuredOutbound, client.Config, error) {
+	var outbound configuredOutbound
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&outbound); err != nil {
+		return outbound, client.Config{}, errors.New("OpenVPN outbound contains invalid or unsupported settings")
 	}
-	return s + "\n"
+	if len(outbound.Tag) > 128 || strings.TrimSpace(outbound.Tag) == "" {
+		return outbound, client.Config{}, errors.New("OpenVPN outbound requires a tag of 1 to 128 bytes")
+	}
+	config, err := outbound.Settings.clientConfig()
+	return outbound, config, err
 }
 
-// FileName is what the customer's browser saves it as. The country is in the
-// name because a customer with several has several files, and "client.ovpn"
-// three times over tells them nothing about which is which.
-func FileName(label string) string {
-	cleaned := strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
-			return r
-		case r == ' ':
-			return '-'
+type validationError struct {
+	code    profile.Code
+	message string
+}
+
+func (e validationError) Error() string { return e.message }
+
+var errProfileInput = validationError{"invalid_profile", "OpenVPN profile has an invalid size or encoding"}
+
+func (s Settings) validProfileInput() bool {
+	return len(s.Profile) <= MaxProfileBytes && utf8.ValidString(s.Profile) && strings.TrimSpace(s.Profile) != ""
+}
+
+var errWireGuardProfile = validationError{"wireguard_profile_detected", "This looks like a WireGuard configuration. Use the WireGuard outbound protocol"}
+
+func looksLikeWireGuardProfile(raw string) bool {
+	var hasInterface, hasPeer bool
+	for line := range strings.SplitSeq(strings.TrimPrefix(raw, "\uFEFF"), "\n") {
+		line, _, _ = strings.Cut(line, "#")
+		switch strings.TrimSpace(line) {
+		case "[Interface]":
+			hasInterface = true
+		case "[Peer]":
+			hasPeer = true
+		case "":
+			continue
 		default:
-			return -1
+			// A WireGuard section must precede any settings or inline material.
+			if !hasInterface && !hasPeer {
+				return false
+			}
 		}
-	}, label)
-	cleaned = strings.Trim(cleaned, "-")
-	if cleaned == "" {
-		cleaned = "vpn"
+		if hasInterface && hasPeer {
+			return true
+		}
 	}
-	return cleaned + ".ovpn"
+	return false
+}
+
+func (s Settings) validServerName() bool {
+	if len(s.ServerName) > 255 || strings.ContainsAny(s.ServerName, "\x00\r\n") {
+		return false
+	}
+	name := strings.TrimSpace(s.ServerName)
+	if name == "" {
+		return true
+	}
+	if strings.ContainsAny(name, " \t") {
+		return false
+	}
+	return (client.X509Name{Mode: client.X509CommonName, Value: name}).Validate() == nil
+}
+
+func (s Settings) parserOptions() profile.Options {
+	opts := profile.Options{
+		AllowPasswordOnly:           s.Username != "",
+		AllowCompatHints:            true,
+		AllowLegacyUDPFragmentation: true,
+	}
+	if name := strings.TrimSpace(s.ServerName); name != "" {
+		opts.ServerTrustMode = profile.ServerTrustCommonName
+		opts.ServerName = name
+	}
+	if s.Username != "" {
+		opts.Credentials = &client.Credentials{Username: s.Username, Password: s.Password}
+	}
+	return opts
+}
+
+func (s Settings) clientConfig() (client.Config, error) {
+	config, _, err := s.parseClientConfig()
+	return config, err
+}
+
+func (s Settings) parseClientConfig() (client.Config, profile.Options, error) {
+	opts := s.parserOptions()
+	if !s.validProfileInput() {
+		return client.Config{}, opts, errProfileInput
+	}
+	if looksLikeWireGuardProfile(s.Profile) {
+		return client.Config{}, opts, errWireGuardProfile
+	}
+	if s.ProfileMode != "" && s.ProfileMode != expressVPNManual {
+		return client.Config{}, opts, validationError{"invalid_profile_mode", "OpenVPN profile mode is unsupported"}
+	}
+	if !s.validServerName() {
+		return client.Config{}, opts, validationError{"invalid_server_name", "OpenVPN server certificate name is invalid"}
+	}
+	if (s.Username == "") != (s.Password == "") {
+		return client.Config{}, opts, validationError{"credentials_required", "OpenVPN requires both username and password"}
+	}
+	if len(s.Username) > 255 || len(s.Password) > 255 || strings.ContainsAny(s.Username+s.Password, "\x00\r\n") {
+		return client.Config{}, opts, validationError{"invalid_credentials", "OpenVPN credentials are invalid"}
+	}
+	config, _, err := profile.Parse(strings.NewReader(s.Profile), opts)
+	var diagnostic *profile.Diagnostic
+	if errors.As(err, &diagnostic) && diagnostic.Directive == "fragment" && diagnostic.Code == profile.CodeConflict {
+		// Keep SAN verification for ordinary prefix profiles. The library can
+		// authorize CN-prefix fallback when legacy UDP framing requires it.
+		retryOpts := opts
+		retryOpts.AllowCNPrefixFallback = true
+		retryConfig, _, retryErr := profile.Parse(strings.NewReader(s.Profile), retryOpts)
+		if retryErr != nil || slices.ContainsFunc(retryConfig.Endpoints, func(endpoint client.Endpoint) bool {
+			return endpoint.ExpressVPNFragmentSize != 0
+		}) {
+			opts, config, err = retryOpts, retryConfig, retryErr
+		}
+	}
+	if err != nil {
+		if errors.As(err, &diagnostic) {
+			return client.Config{}, opts, diagnostic
+		}
+		return client.Config{}, opts, validationError{"profile_read", "OpenVPN profile could not be parsed"}
+	}
+	if s.Username != "" && config.Credentials == nil {
+		return client.Config{}, opts, validationError{"credentials_require_auth", "OpenVPN credentials require auth-user-pass"}
+	}
+	if config.Credentials != nil && (opts.Credentials == nil || *opts.Credentials != *config.Credentials) {
+		return client.Config{}, opts, validationError{"credentials_separate", "OpenVPN credentials must be supplied separately"}
+	}
+	config.TLS.RequireServerUsage = true
+	config.AdvertiseDNS = true
+	return config, opts, nil
+}
+
+func validateRuntime(config client.Config) error {
+	if _, err := newManagedRuntime(config); err != nil {
+		return validationError{"invalid_configuration", "OpenVPN client configuration is invalid"}
+	}
+	return nil
+}
+
+// ValidateOutbounds validates the managed subset without opening any sockets.
+func ValidateOutbounds(raws []json.RawMessage) error {
+	tags := make(map[string]int, len(raws))
+	for _, raw := range raws {
+		var header struct{ Tag string }
+		if json.Unmarshal(raw, &header) == nil {
+			tags[header.Tag]++
+		}
+	}
+	count := 0
+	for i, raw := range raws {
+		if !IsOutbound(raw) {
+			continue
+		}
+		count++
+		if count > maxOutbounds {
+			return errors.New("too many managed OpenVPN outbounds")
+		}
+		outbound, config, err := parseOutbound(raw)
+		if err != nil {
+			return fmt.Errorf("OpenVPN outbound %d: %w", i+1, err)
+		}
+		if tags[outbound.Tag] != 1 {
+			return errors.New("managed OpenVPN outbounds require unique tags")
+		}
+		if err := validateRuntime(config); err != nil {
+			return fmt.Errorf("OpenVPN outbound %d: %w", i+1, err)
+		}
+	}
+	return nil
 }

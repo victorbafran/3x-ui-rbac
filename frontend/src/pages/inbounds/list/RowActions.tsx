@@ -25,6 +25,7 @@ interface RowActionsMenuProps {
   hasClients: boolean;
   onClick: (key: RowAction) => void;
   isMobile?: boolean;
+  canMove?: boolean;
 }
 
 export function buildRowActionsMenu({
@@ -33,12 +34,14 @@ export function buildRowActionsMenu({
   t,
   isMobile,
   hasClients,
+  canMove,
 }: {
   record: DBInboundRecord;
   subEnable: boolean;
   t: (k: string) => string;
   isMobile?: boolean;
   hasClients?: boolean;
+  canMove?: boolean;
 }): MenuProps['items'] {
   const items: MenuProps['items'] = [];
   if (isMobile) {
@@ -79,6 +82,13 @@ export function buildRowActionsMenu({
     icon: <BlockOutlined aria-hidden />,
     label: t('pages.inbounds.clone'),
   });
+  if (canMove) {
+    items.push({
+      key: 'move',
+      icon: <RetweetOutlined aria-hidden />,
+      label: t('pages.inbounds.move.title'),
+    });
+  }
   if (isInboundMultiUser(record)) {
     items.push({
       key: 'attachExisting',
@@ -130,11 +140,18 @@ export const ROW_ACTION_PERMISSION: Record<string, string> = {
   attachExisting: 'clients.edit',
 };
 
-export function RowActionsCell({ record, subEnable, hasClients, onClick }: RowActionsMenuProps) {
+export function RowActionsCell({
+  record,
+  subEnable,
+  hasClients,
+  onClick,
+  canMove,
+}: RowActionsMenuProps) {
   const { t } = useTranslation();
-  const { can } = useMeQuery();
+  const { can, me } = useMeQuery();
+  const movable = canMove && me?.role === 'super_admin';
   return (
-    <div className="action-buttons">
+    <div className="inbound-row-actions">
       {can('inbounds.edit') && (
         <Button
           type="text"
@@ -149,7 +166,7 @@ export function RowActionsCell({ record, subEnable, hasClients, onClick }: RowAc
         trigger={['click']}
         menu={{
           items: filterMenuByPermission(
-            buildRowActionsMenu({ record, subEnable, t, hasClients }) ?? [],
+            buildRowActionsMenu({ record, subEnable, t, hasClients, canMove: movable }) ?? [],
             can,
             ROW_ACTION_PERMISSION,
           ),

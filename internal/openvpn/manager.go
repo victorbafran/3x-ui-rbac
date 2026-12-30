@@ -1,458 +1,596 @@
 package openvpn
 
 import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
+	"math/big"
+	"net"
+	"slices"
 	"sync"
 	"time"
 
-	"github.com/mhsanaei/3x-ui/v3/internal/logger"
-	"github.com/mhsanaei/3x-ui/v3/internal/sidecar"
+	"github.com/hamedsanaei/openvpn-go/client"
+	"github.com/xtls/xray-core/proxy/trojan"
 )
 
-// The manager holds the running sidecars and moves them toward what the panel
-// wants, the same way internal/ocserv does for cisco.
-
-type managed struct {
-	proc         *sidecar.Process
-	tag          string
-	cidr         string
-	table        int
-	exit         string
-	structuralFP string
-	usersFP      string
-	// loginToEmail turns what the status file reports back into the panel
-	// identity traffic is billed against; the two differ for every reseller
-	// client, whose email carries a namespace the login cannot.
-	loginToEmail map[string]string
-	// limits is the device cap per login, consulted when deciding who is over.
-	limits map[string]int
-	// last is keyed by the process's own client id, not by login. A reconnect
-	// is a new id whose counters start at zero; keying by login would read
-	// that reset as a negative delta and silently drop the traffic.
-	last map[string]counters
-}
-
-type counters struct {
-	received int64
-	sent     int64
-}
-
+// Manager owns the loopback listener and one single-use runtime per active tag.
 type Manager struct {
-	mu    sync.Mutex
-	procs map[int]*managed
+	opMu       sync.Mutex
+	mu         sync.Mutex
+	listener   net.Listener
+	certPin    string
+	secret     [32]byte
+	live       map[string]*managedInstance
+	candidates map[*Plan]struct{}
+	done       chan struct{}
 }
 
-var (
-	managerOnce sync.Once
-	manager     *Manager
-)
-
-// GetManager returns the process-wide OpenVPN manager.
-func GetManager() *Manager {
-	managerOnce.Do(func() { manager = &Manager{procs: map[int]*managed{}} })
-	return manager
+type managedSpec struct {
+	config   client.Config
+	password string
 }
 
-// action is what Ensure must do to move a running instance to the wanted one.
-type action int
-
-const (
-	actionNone action = iota
-	// actionUsers rewrites the credentials file in place. The helper reads it
-	// on every connection, so adding, removing or re-keying a client needs no
-	// restart and drops nobody who is already online.
-	actionUsers
-	actionRestart
-)
-
-func actionFor(running bool, curStructFP, curUsersFP, newStructFP, newUsersFP string) action {
-	if !running || curStructFP != newStructFP {
-		return actionRestart
-	}
-	if curUsersFP != newUsersFP {
-		return actionUsers
-	}
-	return actionNone
+// Plan is in-memory metadata paired with a single effective Xray config.
+type Plan struct {
+	specs map[string]managedSpec
+	tags  []string
 }
 
-// HasRunning reports whether anything is up, so a host with no OpenVPN
-// inbound and no openvpn installed does not log a failure every reconcile.
-func (m *Manager) HasRunning() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, p := range m.procs {
-		if p.proc != nil && p.proc.IsRunning() {
-			return true
-		}
+// Redact keeps the same tags and ordering while removing bridge credentials.
+func (p *Plan) Redact(raw []byte) json.RawMessage {
+	if p == nil {
+		return raw
 	}
-	return false
-}
-
-// Ensure starts an instance, or moves a running one to the wanted state.
-func (m *Manager) Ensure(inst Instance) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.ensureLocked(inst)
-}
-
-func (m *Manager) ensureLocked(inst Instance) error {
-	if err := Available(); err != nil {
-		return err
-	}
-	if err := ensureRuntimeDir(); err != nil {
-		return err
-	}
-	// The keys first, so the fingerprint stamps the files the server reads.
-	if _, _, _, err := ensureKeypair(inst); err != nil {
-		return err
-	}
-	if _, err := ensureTLSCryptKey(inst.Id); err != nil {
-		return err
-	}
-
-	newStructFP := inst.structuralFingerprint()
-	newUsersFP := usersFingerprint(inst.Users)
-	cur, had := m.procs[inst.Id]
-	running := had && cur.proc != nil && cur.proc.IsRunning()
-
-	switch actionFor(running, fpOf(cur, had, true), fpOf(cur, had, false), newStructFP, newUsersFP) {
-	case actionNone:
-		return nil
-	case actionUsers:
-		if err := writeUsers(inst, ResolveDropAccount()); err != nil {
-			return err
-		}
-		cur.usersFP = newUsersFP
-		cur.loginToEmail = inst.LoginToEmail()
-		cur.limits = inst.Limits()
+	var entries []json.RawMessage
+	if json.Unmarshal(raw, &entries) != nil {
 		return nil
 	}
-
-	if had {
-		logger.Infof("openvpn: restarting inbound %d (was running: %v, settings changed: %v)",
-			inst.Id, running, cur.structuralFP != newStructFP)
-		if err := stopServer(inst.Id, cur.proc); err != nil && running {
-			logger.Warningf("openvpn: inbound %d did not stop: %v", inst.Id, err)
-		}
-		delete(m.procs, inst.Id)
-	}
-
-	drop := ResolveDropAccount()
-	if err := writeUsers(inst, drop); err != nil {
-		return err
-	}
-
-	helper, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("find the panel's own binary, which checks the passwords: %w", err)
-	}
-	cfg := renderConfig(inst, HelperCommand(helper, inst.Id), drop)
-	if err := writeFile(configPathForID(inst.Id), []byte(cfg), 0o644); err != nil {
-		return fmt.Errorf("write the config: %w", err)
-	}
-	if err := clearForStart(inst.Id); err != nil {
-		return err
-	}
-
-	table := routeTableFor(inst.Id)
-	ensureExit(inst.CIDR(), inst.Exit, table)
-
-	bin, err := BinaryPath()
-	if err != nil {
-		return err
-	}
-	proc := sidecar.New(bin, "openvpn: "+inst.Tag, "--config", configPathForID(inst.Id))
-	if err := proc.Start(); err != nil {
-		return fmt.Errorf("start openvpn for inbound %d: %w", inst.Id, err)
-	}
-	m.procs[inst.Id] = &managed{
-		proc:         proc,
-		tag:          inst.Tag,
-		cidr:         inst.CIDR(),
-		table:        table,
-		exit:         inst.Exit,
-		structuralFP: newStructFP,
-		usersFP:      newUsersFP,
-		loginToEmail: inst.LoginToEmail(),
-		limits:       inst.Limits(),
-		last:         map[string]counters{},
-	}
-	logger.Infof("openvpn: started inbound %d (%s) on port %d, pool %s", inst.Id, inst.Tag, inst.Port, inst.CIDR())
-	return nil
-}
-
-func fpOf(cur *managed, had, structural bool) string {
-	if !had || cur == nil {
-		return ""
-	}
-	if structural {
-		return cur.structuralFP
-	}
-	return cur.usersFP
-}
-
-func writeUsers(inst Instance, drop *DropAccount) error {
-	body, problems := renderPasswd(inst.Users)
-	for _, why := range problems {
-		logger.Warningf("openvpn: inbound %d (%s): %s", inst.Id, inst.Tag, why)
-	}
-	// 0640 rather than 0644: the hashes are bcrypt and not worth much to a
-	// reader, but there is no reason for every account on the host to have
-	// them.
-	//
-	// The group is the one openvpn drops to, because the helper that reads
-	// this file is spawned by openvpn after that drop and reads it as that
-	// user. Root-only here means every customer is rejected on a correct
-	// password, which is how this was found.
-	gid := -1
-	if drop != nil {
-		gid = drop.GID
-	}
-	return writeFileOwnedBy(passwdPathForID(inst.Id), []byte(body), 0o640, gid)
-}
-
-// writeFile writes through a temporary file in the same directory, so a
-// reader never sees half a file and a crash mid-write cannot leave the
-// credentials truncated — which would lock every customer out at once.
-func writeFile(path string, body []byte, mode os.FileMode) error {
-	return writeFileOwnedBy(path, body, mode, -1)
-}
-
-// writeFileOwnedBy is writeFile with a group. A gid below zero leaves the
-// ownership alone, which is what every caller but the credentials file wants.
-//
-// The chown happens before the rename, so the file is never visible at its
-// real path with the wrong group: a reader either sees the previous file or
-// the finished one.
-func writeFileOwnedBy(path string, body []byte, mode os.FileMode, gid int) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, body, mode); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp, mode); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if gid >= 0 {
-		if err := os.Chown(tmp, -1, gid); err != nil {
-			// Not fatal on its own, but it is the failure that locks every
-			// customer out of this inbound, so it is said plainly rather
-			// than left for someone to infer from "wrong password".
-			logger.Warningf("openvpn: could not give %s to group %d; the password helper runs as that group and will reject every login: %v", path, gid, err)
+	for i, item := range entries {
+		var entry struct{ Tag string }
+		if json.Unmarshal(item, &entry) == nil && slices.Contains(p.tags, entry.Tag) {
+			entries[i] = blocked(entry.Tag)
 		}
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
+	result, _ := json.Marshal(entries)
+	return result
+}
+
+// SanitizeOutput removes process-local bridge credentials from diagnostics.
+func (p *Plan) SanitizeOutput(out []byte) []byte {
+	if p == nil || len(out) == 0 {
+		return out
 	}
-	return nil
-}
-
-// Remove stops an inbound and drops its generated state, keeping the
-// certificate: an inbound disabled and enabled again must come back as the
-// same server, or every client that pinned it refuses to connect.
-func (m *Manager) Remove(id int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.removeLocked(id)
-}
-
-// Forget is Remove plus the keys, for an inbound that is actually gone.
-func (m *Manager) Forget(id int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.removeLocked(id)
-	for _, p := range []string{
-		caCertPathForID(id), caCertPathForID(id) + ".key",
-		certPathForID(id), keyPathForID(id), tlsAuthPathForID(id),
-	} {
-		_ = os.Remove(p)
+	redacted := out
+	for _, spec := range p.specs {
+		if spec.password != "" {
+			redacted = bytes.ReplaceAll(redacted, []byte(spec.password), []byte("[redacted]"))
+		}
 	}
+	return redacted
 }
 
-func (m *Manager) removeLocked(id int) {
-	cur, ok := m.procs[id]
-	if !ok {
+func blocked(tag string) json.RawMessage {
+	item, _ := json.Marshal(map[string]any{"tag": tag, "protocol": "blackhole", "settings": map[string]any{}})
+	return item
+}
+
+func generateBridgeCert() (tls.Certificate, string, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, "", err
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		NotBefore:    time.Now().Add(-time.Minute),
+		NotAfter:     time.Now().Add(10 * 365 * 24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		return tls.Certificate{}, "", err
+	}
+	sum := sha256.Sum256(der)
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, hex.EncodeToString(sum[:]), nil
+}
+
+func (m *Manager) listenerLocked() (int, string, error) {
+	if m.listener == nil {
+		cert, pin, err := generateBridgeCert()
+		if err != nil {
+			return 0, "", errors.New("unable to prepare the OpenVPN loopback certificate")
+		}
+		raw, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp4", "127.0.0.1:0")
+		if err != nil {
+			return 0, "", errors.New("unable to open the OpenVPN loopback listener")
+		}
+		// Loopback TLS avoids Xray's plaintext trojan uplink counter bypass and pins the bridge.
+		l := tls.NewListener(raw, &tls.Config{
+			Certificates: []tls.Certificate{cert},
+			MinVersion:   tls.VersionTLS13,
+		})
+		rand.Read(m.secret[:])
+		m.listener, m.certPin, m.done = l, pin, make(chan struct{})
+		go m.serve(l, m.done)
+	}
+	return m.listener.Addr().(*net.TCPAddr).Port, m.certPin, nil
+}
+
+func (m *Manager) bridgePassword(tag string, settings Settings) string {
+	encoded, _ := json.Marshal(settings)
+	h := hmac.New(sha256.New, m.secret[:])
+	h.Write([]byte(tag))
+	h.Write([]byte{0})
+	h.Write(encoded)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func bridgeOutbound(tag string, port int, password, certPin string) json.RawMessage {
+	item, _ := json.Marshal(map[string]any{
+		"tag": tag, "protocol": "trojan",
+		"settings": map[string]any{"address": "127.0.0.1", "port": port, "password": password},
+		"streamSettings": map[string]any{
+			"security": "tls",
+			"tlsSettings": map[string]any{
+				"serverName":           "127.0.0.1",
+				"pinnedPeerCertSha256": certPin,
+			},
+		},
+	})
+	return item
+}
+
+// Transform prepares the effective outbounds without connecting a VPN peer.
+// The caller publishes the returned plan only after it has applied the config.
+func (m *Manager) Transform(raw json.RawMessage) (json.RawMessage, *Plan, error) {
+	return m.transform(raw, true)
+}
+
+// TransformRedacted validates and replaces OpenVPN outbounds without opening a listener.
+func (m *Manager) TransformRedacted(raw json.RawMessage) (json.RawMessage, error) {
+	result, _, err := m.transform(raw, false)
+	return result, err
+}
+
+func (m *Manager) transform(raw json.RawMessage, allocateBridge bool) (json.RawMessage, *Plan, error) {
+	if len(raw) == 0 {
+		return raw, nil, nil
+	}
+	var entries []json.RawMessage
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return nil, nil, errors.New("Xray outbounds must be an array")
+	}
+	if !slices.ContainsFunc(entries, IsOutbound) {
+		return raw, nil, nil
+	}
+	p := &Plan{specs: make(map[string]managedSpec)}
+	tags := make(map[string]int, len(entries))
+	for _, item := range entries {
+		var header struct{ Tag string }
+		if json.Unmarshal(item, &header) == nil {
+			tags[header.Tag]++
+		}
+	}
+	type pendingEntry struct {
+		index    int
+		outbound configuredOutbound
+		config   client.Config
+	}
+	enabled := allocateBridge && ExperimentalEnabled()
+	var pending []pendingEntry
+	needsBridge := false
+	for i, item := range entries {
+		if !IsOutbound(item) {
+			continue
+		}
+		if len(p.tags) >= maxOutbounds {
+			return nil, nil, errors.New("too many managed OpenVPN outbounds")
+		}
+		outbound, config, err := parseOutbound(item)
+		if err != nil {
+			return nil, nil, fmt.Errorf("OpenVPN outbound %d: %w", i+1, err)
+		}
+		if tags[outbound.Tag] != 1 {
+			return nil, nil, errors.New("managed OpenVPN outbounds require unique tags")
+		}
+		p.tags = append(p.tags, outbound.Tag)
+		if !enabled || outbound.Settings.Disabled {
+			entries[i] = blocked(outbound.Tag)
+			continue
+		}
+		needsBridge = true
+		pending = append(pending, pendingEntry{index: i, outbound: outbound, config: config})
+	}
+	if needsBridge {
+		m.mu.Lock()
+		port, certPin, err := m.listenerLocked()
+		if err != nil {
+			m.mu.Unlock()
+			return nil, nil, err
+		}
+		for _, entry := range pending {
+			tag := entry.outbound.Tag
+			password := m.bridgePassword(tag, entry.outbound.Settings)
+			p.specs[tag] = managedSpec{config: entry.config, password: password}
+			entries[entry.index] = bridgeOutbound(tag, port, password, certPin)
+		}
+		if m.candidates == nil {
+			m.candidates = make(map[*Plan]struct{})
+		}
+		m.candidates[p] = struct{}{}
+		m.mu.Unlock()
+	}
+	result, err := json.Marshal(entries)
+	if err != nil {
+		m.Release(p)
+		return nil, nil, err
+	}
+	return result, p, nil
+}
+
+// Release drops an abandoned candidate's listener claim without disturbing live runtimes.
+func (m *Manager) Release(plan *Plan) {
+	if m == nil || plan == nil {
 		return
 	}
-	_ = stopServer(id, cur.proc)
-	delete(m.procs, id)
-	removeExit(cur.cidr, cur.table)
-	removeNAT(cur.cidr)
-	for _, p := range []string{
-		configPathForID(id), passwdPathForID(id),
-		managementSocketForID(id), statusPathForID(id),
-	} {
-		_ = os.Remove(p)
+	m.mu.Lock()
+	if _, ok := m.candidates[plan]; !ok {
+		m.mu.Unlock()
+		return
 	}
-	logger.Infof("openvpn: stopped inbound %d", id)
+	delete(m.candidates, plan)
+	listener, done := m.detachIdleListenerLocked()
+	m.mu.Unlock()
+	closeListener(listener, done)
 }
 
-// Reconcile drives the running set toward the wanted instances.
-func (m *Manager) Reconcile(desired []Instance) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Manager) detachIdleListenerLocked() (net.Listener, chan struct{}) {
+	if len(m.live) != 0 || len(m.candidates) != 0 || m.listener == nil {
+		return nil, nil
+	}
+	listener, done := m.listener, m.done
+	m.listener, m.certPin, m.done = nil, "", nil
+	clear(m.secret[:])
+	return listener, done
+}
 
-	wanted := make(map[int]struct{}, len(desired))
-	for _, inst := range desired {
-		wanted[inst.Id] = struct{}{}
-		if err := m.ensureLocked(inst); err != nil {
-			logger.Warningf("openvpn: inbound %d (%s): %v", inst.Id, inst.Tag, err)
+func closeListener(listener net.Listener, done chan struct{}) {
+	if listener != nil {
+		_ = listener.Close()
+		<-done
+	}
+}
+
+// Apply reconciles only after successful Xray application, never in preflight.
+func (m *Manager) Apply(plan *Plan) {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	var desired map[string]managedSpec
+	if plan != nil {
+		desired = plan.specs
+	}
+	m.mu.Lock()
+	var toStop []*managedInstance
+	for tag, instance := range m.live {
+		if wanted, ok := desired[tag]; ok && wanted.password == instance.spec.password && !instance.shouldRecover() {
+			continue
+		}
+		instance.cancel()
+		toStop = append(toStop, instance)
+		delete(m.live, tag)
+	}
+	toStart := make(map[string]managedSpec, len(desired))
+	for tag, spec := range desired {
+		if m.live[tag] == nil {
+			toStart[tag] = spec
 		}
 	}
-	for id := range m.procs {
-		if _, keep := wanted[id]; !keep {
-			m.removeLocked(id)
+	m.mu.Unlock()
+
+	for _, instance := range toStop {
+		instance.stop()
+	}
+	started := make(map[string]*managedInstance, len(toStart))
+	for tag, spec := range toStart {
+		started[tag] = startInstance(spec)
+	}
+
+	m.mu.Lock()
+	if m.live == nil && len(started) > 0 {
+		m.live = make(map[string]*managedInstance, len(started))
+	}
+	for tag, instance := range started {
+		m.live[tag] = instance
+	}
+	if plan != nil {
+		delete(m.candidates, plan)
+	}
+	listener, done := m.detachIdleListenerLocked()
+	m.mu.Unlock()
+	closeListener(listener, done)
+}
+
+// Close retires all runtime instances and releases the authenticated listener.
+func (m *Manager) Close() {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	m.mu.Lock()
+	toStop := make([]*managedInstance, 0, len(m.live))
+	for tag, instance := range m.live {
+		instance.cancel()
+		toStop = append(toStop, instance)
+		delete(m.live, tag)
+	}
+	clear(m.candidates)
+	listener, done := m.listener, m.done
+	m.listener, m.certPin, m.done = nil, "", nil
+	clear(m.secret[:])
+	m.mu.Unlock()
+
+	for _, instance := range toStop {
+		instance.stop()
+	}
+	closeListener(listener, done)
+}
+
+// Reconnect replaces the requested single-use runtime without changing Xray.
+func (m *Manager) Reconnect(tag string) error {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	m.mu.Lock()
+	instance := m.live[tag]
+	if instance == nil {
+		m.mu.Unlock()
+		return errors.New("the OpenVPN outbound is disabled or has not been applied")
+	}
+	instance.cancel()
+	m.mu.Unlock()
+
+	instance.stop()
+	replacement := startInstance(instance.spec)
+	m.mu.Lock()
+	m.live[tag] = replacement
+	m.mu.Unlock()
+	return nil
+}
+
+// TransformProbe uses only previously applied profiles, without dialing new peers.
+func (m *Manager) TransformProbe(raw json.RawMessage) (json.RawMessage, *Plan) {
+	var entries []json.RawMessage
+	if json.Unmarshal(raw, &entries) != nil || !slices.ContainsFunc(entries, IsOutbound) {
+		return raw, nil
+	}
+	plan := &Plan{}
+	if m != nil {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+	}
+	for index, entry := range entries {
+		if !IsOutbound(entry) {
+			continue
+		}
+		var candidate configuredOutbound
+		_ = json.Unmarshal(entry, &candidate)
+		plan.tags = append(plan.tags, candidate.Tag)
+		entries[index] = blocked(candidate.Tag)
+		if m == nil || m.listener == nil {
+			continue
+		}
+		if instance := m.live[candidate.Tag]; instance != nil &&
+			m.bridgePassword(candidate.Tag, candidate.Settings) == instance.spec.password {
+			entries[index] = bridgeOutbound(candidate.Tag, m.listener.Addr().(*net.TCPAddr).Port, instance.spec.password, m.certPin)
 		}
 	}
+	result, _ := json.Marshal(entries)
+	return result, plan
 }
 
-// StopAll takes every sidecar down, for a panel that is shutting down.
-func (m *Manager) StopAll() {
+type Status struct {
+	State string `json:"state"`
+	Error string `json:"error,omitempty"`
+}
+
+func (m *Manager) Statuses() map[string]Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for id := range m.procs {
-		m.removeLocked(id)
+	result := make(map[string]Status, len(m.live))
+	for tag, instance := range m.live {
+		result[tag] = instance.status()
+	}
+	return result
+}
+
+type managedInstance struct {
+	spec    managedSpec
+	runtime *Runtime
+	key     []byte
+	ctx     context.Context
+	cancel  context.CancelFunc
+	done    chan struct{}
+	err     error // Published by closing done.
+	users   sync.WaitGroup
+	slots   chan struct{}
+}
+
+func startInstance(spec managedSpec) *managedInstance {
+	ctx, cancel := context.WithCancel(context.Background())
+	account, _ := (&trojan.Account{Password: spec.password}).AsAccount()
+	runtime, err := newManagedRuntime(spec.config)
+	i := &managedInstance{
+		spec: spec, runtime: runtime, ctx: ctx, cancel: cancel,
+		done: make(chan struct{}), key: account.(*trojan.MemoryAccount).Key,
+		slots: make(chan struct{}, maxSockets), err: err,
+	}
+	if err != nil {
+		close(i.done)
+	} else {
+		go func() {
+			i.err = runtime.Run(ctx)
+			close(i.done)
+		}()
+	}
+	return i
+}
+
+func (i *managedInstance) stop() {
+	i.cancel()
+	<-i.done
+	i.users.Wait()
+}
+
+func (i *managedInstance) status() Status {
+	select {
+	case <-i.done:
+		return Status{State: "error", Error: failureCode(i.err)}
+	default:
+	}
+	stats := i.runtime.client.Stats()
+	i.runtime.adapter.mu.Lock()
+	_, err := i.runtime.adapter.packetGeneration()
+	i.runtime.adapter.mu.Unlock()
+	if err == nil && stats.State == client.StateConnected {
+		return Status{State: "connected"}
+	}
+	state := "connecting"
+	if stats.Connections != 0 {
+		state = "reconnecting"
+	}
+	return Status{State: state, Error: string(stats.LastError)}
+}
+
+func (i *managedInstance) shouldRecover() bool {
+	select {
+	case <-i.done:
+		return canRecoverFailure(i.err)
+	default:
+		return false
 	}
 }
 
-// Result is what to show beside an inbound that is not running.
-func (m *Manager) Result(id int) string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	cur, ok := m.procs[id]
-	if !ok || cur.proc == nil {
-		return ""
+func isRecoverableCode(code client.ErrorCode) bool {
+	switch code {
+	case client.CodeNetwork, client.CodeTimeout, client.CodePeerRestart, client.CodeCapacity:
+		return true
+	default:
+		return false
 	}
-	return cur.proc.Result()
 }
 
-// Traffic is one client's movement since the last time it was collected.
-// Tag names the inbound it moved through, so the panel can total an inbound
-// as well as a customer.
-type Traffic struct {
-	Email string
-	Tag   string
-	Up    int64
-	Down  int64
-}
-
-// CollectTraffic folds what every sidecar reports into per-client deltas, and
-// disconnects whatever is past its device limit while it is looking.
-//
-// Deltas are keyed by the process's own client id. A reconnect gets a new id
-// and starts at zero, so keying by customer would read that as traffic going
-// backwards and quietly lose everything they had used.
-// It also reports who is connected, which is what the panel's online list is
-// built from: a customer with no traffic in the last few seconds is still
-// online, and leaving them out would make the list flicker.
-func (m *Manager) CollectTraffic() ([]Traffic, []string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	byKey := map[string]*Traffic{}
-	online := map[string]struct{}{}
-	for id, cur := range m.procs {
-		sessions := Sessions(id)
-		seen := make(map[string]struct{}, len(sessions))
-		for _, s := range sessions {
-			seen[s.ClientID] = struct{}{}
-			email := cur.loginToEmail[s.Login]
-			if email == "" {
-				email = s.Login
-			}
-			online[email] = struct{}{}
-			was := cur.last[s.ClientID]
-			up := s.BytesReceived - was.received
-			down := s.BytesSent - was.sent
-			cur.last[s.ClientID] = counters{received: s.BytesReceived, sent: s.BytesSent}
-			if up < 0 || down < 0 {
-				// The counters only go backwards when the id has been reused
-				// for a different connection. Start again rather than bill a
-				// negative number against somebody.
-				continue
-			}
-			if up == 0 && down == 0 {
-				continue
-			}
-			key := cur.tag + "\x00" + email
-			t, ok := byKey[key]
-			if !ok {
-				t = &Traffic{Email: email, Tag: cur.tag}
-				byKey[key] = t
-			}
-			t.Up += up
-			t.Down += down
+func canRecoverFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	recoverable, terminal := false, false
+	var walk func(error)
+	walk = func(e error) {
+		if e == nil || terminal {
+			return
 		}
-		// A session that has gone takes its counter with it, or the map grows
-		// for the lifetime of the panel.
-		for clientID := range cur.last {
-			if _, still := seen[clientID]; !still {
-				delete(cur.last, clientID)
-			}
+		if errors.Is(e, errDNSPolicy) || errors.Is(e, client.ErrTunnelCleanup) {
+			terminal = true
+			return
 		}
-
-		for _, over := range OverLimit(sessions, func(login string) int { return cur.limits[login] }) {
-			if err := Disconnect(id, over.ClientID); err != nil {
-				logger.Warningf("openvpn: could not disconnect %s past their device limit: %v", over.Login, err)
-				continue
+		if multi, ok := e.(interface{ Unwrap() []error }); ok {
+			for _, child := range multi.Unwrap() {
+				walk(child)
 			}
-			logger.Infof("openvpn: %s was past their device limit; their oldest connection was disconnected", over.Login)
+			return
 		}
+		if inner := errors.Unwrap(e); inner != nil {
+			walk(inner)
+			return
+		}
+		var classified *client.Error
+		if errors.As(e, &classified) && isRecoverableCode(classified.Code) {
+			recoverable = true
+			return
+		}
+		terminal = true
 	}
-
-	out := make([]Traffic, 0, len(byKey))
-	for _, t := range byKey {
-		out = append(out, *t)
-	}
-	emails := make([]string, 0, len(online))
-	for email := range online {
-		emails = append(emails, email)
-	}
-	return out, emails
+	walk(err)
+	return recoverable && !terminal
 }
 
-// ActiveTags names the inbounds this manager is serving, which the panel
-// needs so it can tell "nobody is online here" from "this inbound is not
-// running at all".
-func (m *Manager) ActiveTags() []string {
+func failureCode(err error) string {
+	if errors.Is(err, errDNSPolicy) {
+		return "unsupported DNS policy"
+	}
+	if errors.Is(err, client.ErrTunnelCleanup) {
+		return string(client.CodeCleanup)
+	}
+	var recoverable, terminal client.ErrorCode
+	var walk func(error)
+	walk = func(e error) {
+		if e == nil || terminal != "" {
+			return
+		}
+		if multi, ok := e.(interface{ Unwrap() []error }); ok {
+			for _, child := range multi.Unwrap() {
+				walk(child)
+			}
+			return
+		}
+		if inner := errors.Unwrap(e); inner != nil {
+			walk(inner)
+			return
+		}
+		var classified *client.Error
+		if !errors.As(e, &classified) {
+			return
+		}
+		if isRecoverableCode(classified.Code) {
+			if recoverable == "" {
+				recoverable = classified.Code
+			}
+			return
+		}
+		terminal = classified.Code
+	}
+	walk(err)
+	if terminal != "" {
+		return string(terminal)
+	}
+	if recoverable != "" {
+		return string(recoverable)
+	}
+	return "tunnel unavailable"
+}
+
+func (m *Manager) admit(key []byte) *managedInstance {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]string, 0, len(m.procs))
-	for _, cur := range m.procs {
-		out = append(out, cur.tag)
+	for _, i := range m.live {
+		if subtle.ConstantTimeCompare(key, i.key) != 1 {
+			continue
+		}
+		if i.ctx.Err() != nil {
+			return nil
+		}
+		select {
+		case <-i.done:
+			return nil
+		default:
+		}
+		select {
+		case i.slots <- struct{}{}:
+			i.users.Add(1)
+			return i
+		default:
+			return nil
+		}
 	}
-	return out
-}
-
-// askToExit is AskToExit; a variable so a test can stand in for openvpn.
-var askToExit = AskToExit
-
-// stopGrace is how long a server asked to exit gets: explicit-exit-notify
-// holds it a moment to tell its clients.
-var stopGrace = 10 * time.Second
-
-// stopServer ends an inbound's openvpn. It runs as nobody, and a panel unit
-// without CAP_KILL cannot signal it, so its management socket is asked first.
-func stopServer(id int, proc *sidecar.Process) error {
-	if proc == nil || !proc.IsRunning() {
-		return nil
-	}
-	if askToExit(id) == nil && proc.Exited(stopGrace) {
-		return nil
-	}
-	return proc.Stop()
-}
-
-// clearForStart frees the tun device and the socket for a new server. A lost
-// server that will not stop keeps both and serves on, instead of a new one
-// failing busy every ten seconds with its socket deleted out from under it.
-func clearForStart(id int) error {
-	if left := stopStrays(id); left > 0 {
-		return fmt.Errorf("an earlier openvpn for inbound %d is still running and will not stop", id)
-	}
-	// A socket left by a killed process blocks the new bind.
-	_ = os.Remove(managementSocketForID(id))
 	return nil
 }

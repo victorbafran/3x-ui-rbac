@@ -125,9 +125,9 @@ const trafficPayloadSchema = {
     clientTraffics: { type: 'array', items: { $ref: '#/components/schemas/ClientTraffic' } },
     clientTrafficSource: {
       type: 'string',
-      enum: ['xray', 'tuic', 'cisco', 'openvpn'],
+      enum: ['xray', 'tuic', 'cisco', 'openvpn', 'node'],
       description:
-        'Names the protocol that metered the sample, so each one expires separately. Omitted on Xray samples, which default to xray.',
+        'Names what metered the sample, so each one expires separately: a sidecar protocol, or node for clients served by managed nodes. Omitted on Xray samples, which default to xray.',
     },
     clientTrafficIntervalMs: {
       type: 'integer',
@@ -140,7 +140,12 @@ const trafficPayloadSchema = {
     },
     onlineClients: stringArray,
     onlineByGuid: stringArrayMap,
-    activeInbounds: stringArrayMap,
+    activeInbounds: {
+      type: 'object',
+      additionalProperties: { ...stringArray, nullable: true },
+      description:
+        'Empty lists mean no active tags, absent GUIDs mean no usable report, and null denotes legacy nodes without per-inbound activity. The reserved NUL tag (U+0000) marks a partial report. Unlisted inbounds stay unknown.',
+    },
     lastOnlineMap: timestampMap,
   },
   oneOf: [

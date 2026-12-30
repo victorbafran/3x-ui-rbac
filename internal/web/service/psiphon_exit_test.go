@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xtls/xray-core/infra/conf"
+
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/psiphon"
@@ -144,7 +146,7 @@ func TestAPsiphonRouteSendsDNSDirectRefusesUDPAndPutsWarpSitesFirst(t *testing.T
 		t.Fatalf("outbounds %v; want %v: no country that is not enabled, and the missing blocked added once", tags, wantTags)
 	}
 	socks, _ := json.Marshal(byTag["exit-psi-DE"])
-	if want := `{"protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":11181}]},"tag":"exit-psi-DE"}`; string(socks) != want {
+	if want := `{"protocol":"socks","settings":{"address":"127.0.0.1","port":11181},"tag":"exit-psi-DE"}`; string(socks) != want {
 		t.Errorf("Psiphon outbound\n got %s\nwant %s", socks, want)
 	}
 	warp, _ := json.Marshal(byTag["exit-psi-US-warp"])
@@ -424,5 +426,21 @@ func TestEnabledCountriesAreWantedBeforeTheClientIsThere(t *testing.T) {
 	psiphonRunsHere = func() error { return errors.New("psiphon publishes its client for linux/amd64 only") }
 	if got, err := (&PsiphonService{}).Wanted(); err != nil || len(got) != 0 {
 		t.Fatalf("a panel the client cannot run on wants %v, %v", got, err)
+	}
+}
+
+// The bundled core must accept the outbound a Psiphon country leaves through: 26.12.22
+// removed the "servers" list, and one refused outbound keeps Xray from starting.
+func TestTheBundledCoreAcceptsAPsiphonExit(t *testing.T) {
+	raw, err := json.Marshal(psiphonSocksOutbound("exit-psi-DE", 11181))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out conf.OutboundDetourConfig
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := out.Build(); err != nil {
+		t.Fatalf("Xray refuses %s: %v", raw, err)
 	}
 }

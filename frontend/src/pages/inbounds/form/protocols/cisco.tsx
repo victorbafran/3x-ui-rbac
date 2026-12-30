@@ -5,6 +5,7 @@ import { Alert, AutoComplete, Button, Form, Input, InputNumber, Select, Space, S
 import { useFieldArray, useFormContext, useWatch } from 'react-hook-form';
 
 import { FormField } from '@/components/form/rhf';
+import { selectTagRender } from '@/components/form/SelectTag';
 import { certNameFrom } from '@/components/CertIssueControl';
 import { CertIssueButton } from '@/pages/inbounds/form/CertIssueButton';
 import { useCertCovers } from '@/api/queries/useCertCovers';
@@ -243,7 +244,12 @@ export default function CiscoFields() {
         label={t('pages.inbounds.form.ciscoDns')}
         tooltip={t('pages.inbounds.form.ciscoDnsHint')}
       >
-        <Select mode="tags" tokenSeparators={[',', ' ']} placeholder="1.1.1.1" />
+        <Select
+          mode="tags"
+          tagRender={selectTagRender}
+          tokenSeparators={[',', ' ']}
+          placeholder="1.1.1.1"
+        />
       </FormField>
       <FormField
         name={['settings', 'udpPort']}

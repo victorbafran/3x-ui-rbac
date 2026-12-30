@@ -3,7 +3,7 @@ package service
 import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
-	"github.com/mhsanaei/3x-ui/v3/internal/openvpn"
+	"github.com/mhsanaei/3x-ui/v3/internal/ovpnserver"
 )
 
 // DesiredOpenVPNInstances derives the sidecar configs this panel should be
@@ -12,7 +12,7 @@ import (
 // client_traffics. Mirrors DesiredCiscoInstances so the two sidecars agree on
 // what "an active client" means. An inbound whose every client is filtered
 // away is omitted, which is what makes Reconcile stop it.
-func (s *InboundService) DesiredOpenVPNInstances() ([]openvpn.Instance, error) {
+func (s *InboundService) DesiredOpenVPNInstances() ([]ovpnserver.Instance, error) {
 	db := database.GetDB()
 	var inbounds []*model.Inbound
 	err := db.Model(model.Inbound{}).
@@ -25,9 +25,9 @@ func (s *InboundService) DesiredOpenVPNInstances() ([]openvpn.Instance, error) {
 		return nil, nil
 	}
 
-	instances := make([]openvpn.Instance, 0, len(inbounds))
+	instances := make([]ovpnserver.Instance, 0, len(inbounds))
 	for _, ib := range inbounds {
-		if inst, ok := openvpn.InstanceFromInbound(ib); ok {
+		if inst, ok := ovpnserver.InstanceFromInbound(ib); ok {
 			instances = append(instances, inst)
 		}
 	}
@@ -41,7 +41,7 @@ func (s *InboundService) DesiredOpenVPNInstances() ([]openvpn.Instance, error) {
 	}
 	served := instances[:0]
 	for _, inst := range instances {
-		kept := make([]openvpn.User, 0, len(inst.Users))
+		kept := make([]ovpnserver.User, 0, len(inst.Users))
 		for _, u := range inst.Users {
 			if _, off := disabled[u.Name]; !off {
 				kept = append(kept, u)

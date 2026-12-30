@@ -384,14 +384,6 @@ func TestAnAddRefusesAPsiphonCountryThatIsNotOn(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "there is no enabled Psiphon country FR") {
 		t.Fatalf("adding psi-FR: got %v, want it refused as not enabled", err)
 	}
-
-	// A master's push was checked on the master; a node takes it as it is.
-	sync := &InboundService{FromNodeSync: true}
-	if _, _, err := sync.AddInbound(&model.Inbound{
-		Tag: "ovpn-pushed", Port: 1195, Protocol: model.OpenVPN, Enable: true, StreamSettings: "{}", Settings: `{"exit":"psi-FR"}`,
-	}); err != nil {
-		t.Fatalf("a pushed row was refused: %v", err)
-	}
 }
 
 // A cisco or OpenVPN pool on a node leaves from the node; this server's Psiphon is

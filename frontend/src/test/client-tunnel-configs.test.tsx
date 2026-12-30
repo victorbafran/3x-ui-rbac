@@ -272,13 +272,17 @@ describe('ClientInfoModal tunnel configs from the backend', () => {
 
   async function downloads() {
     const spy = vi.spyOn(FileManager, 'downloadTextFile').mockImplementation(() => {});
-    await waitFor(() =>
-      expect(document.querySelectorAll('.config-block').length).toBeGreaterThan(0),
-    );
-    const out = Array.from(document.querySelectorAll('.config-block')).map((block) => {
-      fireEvent.click(within(block as HTMLElement).getByRole('button', { name: 'Download' }));
+    // A WireGuard config is a row of the devices list, an AmneziaWG one a config block.
+    const label = '.ant-collapse-header .ant-tag, .link-row-title';
+    const blocks = () =>
+      Array.from(document.querySelectorAll<HTMLElement>('.config-block, .link-row')).filter(
+        (block) => within(block).queryByRole('button', { name: /download$/i }),
+      );
+    await waitFor(() => expect(blocks().length).toBeGreaterThan(0));
+    const out = blocks().map((block) => {
+      fireEvent.click(within(block).getByRole('button', { name: /download$/i }));
       const [text, fileName] = spy.mock.calls.at(-1)!;
-      return [block.querySelector('.ant-collapse-header .ant-tag')!.textContent, text, fileName];
+      return [block.querySelector(label)!.textContent, text, fileName];
     });
     spy.mockRestore();
     return out;
@@ -291,7 +295,7 @@ describe('ClientInfoModal tunnel configs from the backend', () => {
     ]);
     renderInfo('alice');
 
-    expect(await downloads()).toEqual([['Config', 'WG-US', 'alice.conf']]);
+    expect(await downloads()).toEqual([['US · New York · Primary device', 'WG-US', 'alice.conf']]);
   });
 
   it("tags an entry server's IPv6 and IPv4 configs", async () => {

@@ -4,7 +4,7 @@ import { generateAwgObfuscation } from '@/lib/xray/amneziawg-obfuscation';
 import type { AmneziawgInboundSettings } from '@/schemas/protocols/inbound/amneziawg';
 import type { CiscoInboundSettings } from '@/schemas/protocols/inbound/cisco';
 import type { OpenVPNInboundSettings } from '@/schemas/protocols/inbound/openvpn';
-import type { HttpInboundSettings } from '@/schemas/protocols/inbound/http';
+import type { HttpAccount, HttpInboundSettings } from '@/schemas/protocols/inbound/http';
 import type { HysteriaClient, HysteriaInboundSettings } from '@/schemas/protocols/inbound/hysteria';
 import {
   MASQUE_DEFAULT_ADDRESS_POOL,
@@ -224,9 +224,13 @@ export function createDefaultHysteriaInboundSettings(
   };
 }
 
+export function createDefaultProxyAccount(): HttpAccount {
+  return { user: RandomUtil.randomLowerAndNum(8), pass: RandomUtil.randomLowerAndNum(12) };
+}
+
 export function createDefaultHttpInboundSettings(): HttpInboundSettings {
   return {
-    accounts: [{ user: RandomUtil.randomLowerAndNum(8), pass: RandomUtil.randomLowerAndNum(12) }],
+    accounts: [createDefaultProxyAccount()],
     allowTransparent: false,
   };
 }
@@ -234,7 +238,7 @@ export function createDefaultHttpInboundSettings(): HttpInboundSettings {
 export function createDefaultMixedInboundSettings(): MixedInboundSettings {
   return {
     auth: 'password',
-    accounts: [{ user: RandomUtil.randomLowerAndNum(8), pass: RandomUtil.randomLowerAndNum(12) }],
+    accounts: [createDefaultProxyAccount()],
     udp: false,
     ip: '127.0.0.1',
   };

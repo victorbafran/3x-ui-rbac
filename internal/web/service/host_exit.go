@@ -667,7 +667,7 @@ func psiphonSocksOutbound(tag string, port int) map[string]any {
 	return map[string]any{
 		"tag":      tag,
 		"protocol": "socks",
-		"settings": map[string]any{"servers": []any{map[string]any{"address": "127.0.0.1", "port": port}}},
+		"settings": map[string]any{"address": "127.0.0.1", "port": port},
 	}
 }
 

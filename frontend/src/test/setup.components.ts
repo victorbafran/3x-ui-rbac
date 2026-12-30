@@ -105,48 +105,7 @@ afterEach(async () => {
 });
 
 import { HttpUtil, Msg } from '@/utils';
-
-// Every permission key the panel knows, mirroring authz.AllPermissions. A
-// component test renders as a super admin unless it says otherwise, because
-// the alternative is worse: an empty /admins/me fails its schema, every
-// can() reads false, and a test asserting on a permission-gated control
-// fails with "unable to find button" — which names the wrong cause.
-const ALL_PERMISSIONS = [
-  'sections.inbounds',
-  'sections.clients',
-  'sections.groups',
-  'sections.hosts',
-  'sections.nodes',
-  'sections.outbounds',
-  'sections.routing',
-  'sections.xray',
-  'sections.settings',
-  'sections.admins',
-  'clients.create',
-  'clients.edit',
-  'clients.delete',
-  'clients.resetTraffic',
-  'clients.unlimitedData',
-  'clients.unlimitedExpiry',
-  'clients.viewLinks',
-  'inbounds.create',
-  'inbounds.edit',
-  'inbounds.delete',
-  'inbounds.resetTraffic',
-];
-
-const TEST_ADMIN_ME = {
-  id: 1,
-  username: 'test-admin',
-  role: 'super_admin',
-  permissions: Object.fromEntries(ALL_PERMISSIONS.map((key) => [key, true])),
-  clientCount: 0,
-  expireAt: 0,
-  trafficQuota: 0,
-  usedUp: 0,
-  usedDown: 0,
-  usersLimit: 0,
-};
+import { TEST_ADMIN_ME } from './test-admin';
 
 // A test that serves its own HTTP answers rarely knows /admins/me; until an answer or a
 // seeded cache names somebody, the reader is that super admin.

@@ -1270,14 +1270,17 @@ export default function ClientsPage() {
             {
               title: t('pages.clients.owner'),
               key: 'owner',
-              width: 120,
-              render: (_v, record) => (
-                <Tag>
-                  {record.adminId && ownerNames[record.adminId]
-                    ? ownerNames[record.adminId]
-                    : t('pages.clients.ownerPanel')}
-                </Tag>
-              ),
+              // 100px keeps every column on a 1536px laptop without a sideways scroll.
+              width: 100,
+              render: (_v, record) => {
+                const owner =
+                  (record.adminId && ownerNames[record.adminId]) || t('pages.clients.ownerPanel');
+                return (
+                  <Tag className="client-owner-tag" title={owner}>
+                    {owner}
+                  </Tag>
+                );
+              },
             },
           ] as ColumnsType<ClientRecord>)
         : []),

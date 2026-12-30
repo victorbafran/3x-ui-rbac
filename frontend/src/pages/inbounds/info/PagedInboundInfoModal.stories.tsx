@@ -5,6 +5,7 @@ import { expect, within } from 'storybook/test';
 
 import PagedInboundInfoModal from './PagedInboundInfoModal';
 import type { DBInbound } from '@/models/dbinbound';
+import { TEST_ADMIN_ME } from '@/test/test-admin';
 
 const serverKey = 'AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=';
 const peerKey = 'AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=';
@@ -56,13 +57,7 @@ function fakePages(protocol: string) {
       );
     }
     if (url.pathname === '/panel/api/admins/me') {
-      return Promise.resolve(
-        Response.json({
-          success: true,
-          msg: '',
-          obj: { id: 1, role: 'super_admin', permissions: [] },
-        }),
-      );
+      return Promise.resolve(Response.json({ success: true, msg: '', obj: TEST_ADMIN_ME }));
     }
     if (url.pathname === '/panel/api/inbounds/7/links') {
       return Promise.resolve(Response.json({ success: true, msg: '', obj: fakeLinks(protocol) }));

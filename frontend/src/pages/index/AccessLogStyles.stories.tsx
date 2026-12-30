@@ -5,6 +5,7 @@ import { expect, waitFor, within } from 'storybook/test';
 import { MemoryRouter } from 'react-router';
 
 import { ThemeProvider } from '@/hooks/useTheme';
+import { TEST_ADMIN_ME } from '@/test/test-admin';
 import IndexPage from './IndexPage';
 
 const XRAY_VERSION = 'v26.1.0';
@@ -27,6 +28,7 @@ function mockPanelApi() {
   const original = window.fetch;
   const responses: Record<string, unknown> = {
     '/csrf-token': 'story-token',
+    '/panel/api/admins/me': TEST_ADMIN_ME,
     '/panel/api/setting/defaultSettings': { accessLogEnable: true },
     '/panel/api/setting/all': {},
     '/panel/api/server/status': { xray: { state: 'running', version: XRAY_VERSION.slice(1) } },

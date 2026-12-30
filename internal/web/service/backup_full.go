@@ -232,7 +232,11 @@ func RestoreFullBackupOffline(path string, force bool) error {
 		putBack()
 		return common.NewErrorf("Error migrating db: %v", err)
 	}
-	(&InboundService{}).MigrateDB()
+	if err := (&InboundService{}).MigrateDB(); err != nil {
+		_ = database.CloseDB()
+		putBack()
+		return common.NewErrorf("Inbound migration failed: %v", err)
+	}
 	if err := database.CloseDB(); err != nil {
 		logger.Warningf("restore: closing the restored database: %v", err)
 	}

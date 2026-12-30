@@ -2,6 +2,13 @@
   padding-inline: 6px;
 }
 
+.client-owner-tag {
+  max-width: 100%;
+  margin-inline-end: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .client-actions-cell-inner {
   display: inline-flex;
   align-items: center;

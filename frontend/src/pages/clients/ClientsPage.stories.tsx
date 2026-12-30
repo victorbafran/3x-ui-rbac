@@ -7,6 +7,7 @@ import { expect, fireEvent, waitFor, within } from 'storybook/test';
 import { MemoryRouter } from 'react-router';
 
 import { ThemeProvider } from '@/hooks/useTheme';
+import { TEST_ADMIN_ME } from '@/test/test-admin';
 import { SizeFormatter } from '@/utils';
 import faIR from '../../../../internal/web/translation/fa-IR.json';
 import ruRU from '../../../../internal/web/translation/ru-RU.json';
@@ -111,6 +112,7 @@ export const CrossPageExport: Story = {
         return response({ subEnable: true, subURI: prefix, pageSize: 10 });
       }
       if (url.pathname === '/panel/api/setting/all') return response({});
+      if (url.pathname === '/panel/api/admins/me') return response(TEST_ADMIN_ME);
       if (url.pathname === '/csrf-token') return response('story-token');
       if (url.pathname.startsWith('/panel/api/')) return response([]);
       return originalFetch(input, init);
@@ -273,6 +275,7 @@ function mockWorstCaseClientsApi(pinned: boolean) {
       });
     }
     if (url.pathname === '/panel/api/setting/all') return response({});
+    if (url.pathname === '/panel/api/admins/me') return response(TEST_ADMIN_ME);
     if (url.pathname === '/csrf-token') return response('story-token');
     if (url.pathname.startsWith('/panel/api/')) return response([]);
     return originalFetch(input, init);

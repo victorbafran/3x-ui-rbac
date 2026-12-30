@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router';
 
 import { ThemeProvider } from '@/hooks/useTheme';
 import AppSidebar from '@/layouts/AppSidebar';
+import { TEST_ADMIN_ME } from '@/test/test-admin';
 import '@/components/command-palette/CommandPalette.css';
 
 const VIEWPORTS = {
@@ -72,6 +73,9 @@ function setupSidebarStory(pinned: boolean) {
             obj: { subJsonEnable: true, subClashEnable: true },
           }),
         );
+      }
+      if (url.pathname === '/panel/api/admins/me') {
+        return Promise.resolve(Response.json({ success: true, msg: '', obj: TEST_ADMIN_ME }));
       }
       if (url.pathname.startsWith('/panel/')) {
         return Promise.resolve(Response.json({ success: true, msg: '', obj: {} }));
